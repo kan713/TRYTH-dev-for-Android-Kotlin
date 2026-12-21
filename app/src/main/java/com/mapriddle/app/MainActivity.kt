@@ -12,11 +12,13 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Base64
 import android.view.Gravity
@@ -68,6 +70,9 @@ class MainActivity : Activity() {
 
     private val density get() = resources.displayMetrics.density
     private fun dp(v: Int) = (v * density).toInt()
+    private val screenWidthDp get() = (resources.displayMetrics.widthPixels / density).toInt()
+    /** 固定サイズ画像が画面幅（余白込み）を超えないよう上限を付ける。 */
+    private fun capDp(v: Int) = dp(minOf(v, maxOf(48, screenWidthDp - 64)))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,10 +112,17 @@ class MainActivity : Activity() {
             setBackgroundColor(pal.surface)
         }
         root.addView(tabBar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(60)))
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.setOnApplyWindowInsetsListener { v, insets ->
-            v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            var l = insets.systemWindowInsetLeft; var t = insets.systemWindowInsetTop
+            var r = insets.systemWindowInsetRight; var b = insets.systemWindowInsetBottom
+            if (Build.VERSION.SDK_INT >= 28) {
+                insets.displayCutout?.let { c ->
+                    l = maxOf(l, c.safeInsetLeft); t = maxOf(t, c.safeInsetTop)
+                    r = maxOf(r, c.safeInsetRight); b = maxOf(b, c.safeInsetBottom)
+                }
+            }
+            v.setPadding(l, t, r, b)
             insets
         }
         window.statusBarColor = pal.bg
@@ -136,6 +148,9 @@ class MainActivity : Activity() {
                 text = label
                 gravity = Gravity.CENTER
                 textSize = 14f
+                minHeight = dp(60)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                 setTextColor(if (key == tab) pal.accent else pal.sub)
                 if (key == tab) typeface = Typeface.DEFAULT_BOLD
                 setOnClickListener { showTab(key) }
@@ -171,12 +186,13 @@ class MainActivity : Activity() {
     private fun button(label: String, primary: Boolean = true, onClick: () -> Unit) =
         Button(this).apply {
             text = label; textSize = 15f; isAllCaps = false
+            minHeight = dp(48); minWidth = 0
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(if (primary) pal.accent else pal.chip)
             }
             setTextColor(if (primary) pal.onAccent else pal.text)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             setOnClickListener { onClick() }
         }
 
@@ -191,8 +207,17 @@ class MainActivity : Activity() {
 
     private fun scrollOf(inner: LinearLayout): ScrollView = ScrollView(this).apply {
         setBackgroundColor(pal.bg)
+        isFillViewport = true; clipToPadding = false
         addView(inner, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    /** ダイアログ幅を画面幅-32dp（最大560dp）に抑えて表示する。 */
+    private fun showCapped(dialog: AlertDialog) {
+        showCapped(dialog)
+        dialog.window?.setLayout(
+            minOf(dp(560), resources.displayMetrics.widthPixels - dp(32)),
+            ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun column(padding: Int = 16): LinearLayout = LinearLayout(this).apply {
@@ -218,10 +243,10 @@ class MainActivity : Activity() {
         col.addView(text("現地でクイズに答えてバッジを集めよう", 14f, pal.sub).apply { gravity = Gravity.CENTER })
         col.addView(spacer(40))
         col.addView(button("Googleでログイン") { startGoogleSignIn() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(spacer(12))
         col.addView(button("ゲストで地図を見る", primary = false) { showTab("map") },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(spacer(16))
         col.addView(text("バージョン ${BuildConfig.VERSION_NAME}", 12f, pal.sub).apply { gravity = Gravity.CENTER })
         setContent(scrollOf(col))
@@ -357,12 +382,18 @@ class MainActivity : Activity() {
                 } else toast("現在地を取得できませんでした")
             }
         }
-        frame.addView(locate, FrameLayout.LayoutParams(dp(88), dp(44)).apply {
+        locate.minWidth = dp(88); locate.maxWidth = maxOf(dp(88), resources.displayMetrics.widthPixels - dp(24))
+        frame.addView(locate, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.END or Gravity.TOP
             topMargin = dp(12); rightMargin = dp(12)
         })
         if (!spotsLoaded) {
-            val loading = text("スポットを読み込み中…", 14f, pal.sub)
+            val loading = text("スポットを読み込み中…", 14f, pal.sub).apply {
+                gravity = Gravity.CENTER
+                maxWidth = maxOf(dp(120), resources.displayMetrics.widthPixels - dp(32))
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+            }
             frame.addView(loading, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP; topMargin = dp(16)
@@ -389,8 +420,8 @@ class MainActivity : Activity() {
         val dialog = AlertDialog.Builder(this).setView(scrollOf(col)).create()
         col.addView(spacer(16))
         col.addView(button("詳細・クイズへ") { dialog.dismiss(); showSpotDetail(spot) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-        dialog.show()
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        showCapped(dialog)
     }
 
     // ---------- 一覧 ----------
@@ -400,13 +431,14 @@ class MainActivity : Activity() {
         col.addView(spacer(12))
         val search = EditText(this).apply {
             hint = "名前・エリア・タグで検索"
+            minHeight = dp(48)
             setTextColor(pal.text); setHintTextColor(pal.sub)
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat(); setColor(pal.surface); setStroke(dp(1), pal.border)
             }
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
-        col.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        col.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(spacer(12))
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(listBox)
@@ -465,19 +497,19 @@ class MainActivity : Activity() {
         col.addView(button("地図で見る", primary = false) {
             showTab("map")
             mapView?.centerOn(spot.lat, spot.lng, 16.0)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(spacer(10))
         col.addView(button("クイズに挑戦") { startQuiz(spot) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (sessionStore.load() != null) {
             col.addView(spacer(10))
             val itemRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             itemRow.addView(button("範囲拡大チケットを使う", primary = false) {
                 confirmUseSpotItem(spot, "range_ticket", "範囲拡大チケット")
-            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(8) })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
             itemRow.addView(button("おためしチケットを使う", primary = false) {
                 confirmUseSpotItem(spot, "peek_ticket", "おためしチケット")
-            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             col.addView(itemRow)
         }
         col.addView(spacer(8))
@@ -540,7 +572,7 @@ class MainActivity : Activity() {
         col.addView(text(msg, 15f))
         col.addView(spacer(20))
         col.addView(button("スポット詳細へ戻る", primary = false) { showSpotDetail(spot) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContent(scrollOf(col))
     }
 
@@ -557,7 +589,7 @@ class MainActivity : Activity() {
             if (choice.isBlank()) return@forEachIndexed
             if (i + 1 in eliminated) {
                 col.addView(text("${i + 1}. $choice（ヒントで除外）", 14f, pal.sub),
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                         .apply { bottomMargin = dp(10) })
                 return@forEachIndexed
             }
@@ -566,7 +598,7 @@ class MainActivity : Activity() {
                     .put("question_order", q.order).put("selected_choice", i + 1))
                 if (index + 1 < quizzes.size) showQuizQuestion(spot, quizzes, index + 1, answers, loc)
                 else submitQuiz(spot, quizzes, answers, loc)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dp(10) })
         }
         col.addView(spacer(6))
@@ -592,7 +624,7 @@ class MainActivity : Activity() {
                     }
                 }
                 .setNegativeButton("キャンセル", null).show()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContent(scrollOf(col))
     }
 
@@ -676,7 +708,7 @@ class MainActivity : Activity() {
                 }
                 out.addView(spacer(24))
                 out.addView(button("地図へ戻る") { showTab("map") },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 setContent(scrollOf(out))
             }
         }
@@ -694,7 +726,7 @@ class MainActivity : Activity() {
             col.addView(text("ログインすると進捗・バッジが同期されます。", 14f, pal.sub))
             col.addView(spacer(20))
             col.addView(button("Googleでログイン") { startGoogleSignIn() },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             col.addView(spacer(20))
             col.addView(featureMenu())
             setContent(scrollOf(col))
@@ -717,7 +749,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("ログアウト") { _, _ -> signOut() }
                 .setNegativeButton("キャンセル", null)
                 .show()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContent(scrollOf(col))
 
         executor.execute {
@@ -773,13 +805,13 @@ class MainActivity : Activity() {
         c.addView(text("コレクション", 15f, pal.text, true))
         c.addView(spacer(10))
         c.addView(button("スタンプ帳（バッジ一覧）", primary = false) { showStamps() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         c.addView(spacer(8))
         c.addView(button("アバター", primary = false) { showAvatar() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         c.addView(spacer(8))
         c.addView(button("ガチャ・アイテム", primary = false) { showGachaItems() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return c
     }
 
@@ -805,14 +837,14 @@ class MainActivity : Activity() {
         col.addView(text(msg, 15f))
         col.addView(spacer(16))
         col.addView(button("再読み込み") { retry() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContent(scrollOf(col))
     }
 
     private fun confirmDialog(message: String, positive: String, action: () -> Unit) {
-        AlertDialog.Builder(this).setMessage(message)
+        showCapped(AlertDialog.Builder(this).setMessage(message)
             .setPositiveButton(positive) { _, _ -> action() }
-            .setNegativeButton("キャンセル", null).show()
+            .setNegativeButton("キャンセル", null).create())
     }
 
     private fun serverMessage(body: String, fallback: String): String =
@@ -860,7 +892,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             loadInto(iv, url)
         }
-        frame.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        frame.layoutParams = LinearLayout.LayoutParams(capDp(sizeDp), capDp(sizeDp))
         return frame
     }
 
@@ -882,7 +914,7 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             loadInto(iv, url)
         }
-        frame.layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        frame.layoutParams = LinearLayout.LayoutParams(capDp(sizeDp), capDp(sizeDp))
         return frame
     }
 
@@ -896,7 +928,9 @@ class MainActivity : Activity() {
         setPadding(dp(8), dp(10), dp(8), dp(10))
     }
 
-    private fun addGrid(col: LinearLayout, count: Int, cols: Int, cell: (Int) -> View) {
+    private fun addGrid(col: LinearLayout, count: Int, colsIn: Int, cell: (Int) -> View) {
+        // 狭い画面では列数を減らしてセル内画像・文字の見切れを防ぐ
+        val cols = if (screenWidthDp < 340) minOf(colsIn, 2) else colsIn
         var i = 0
         while (i < count) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -922,7 +956,7 @@ class MainActivity : Activity() {
         col.addView(text(msg, 14f, pal.sub))
         col.addView(spacer(16))
         col.addView(button("Googleでログイン") { startGoogleSignIn() },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     // ----- スタンプ帳 -----
@@ -1019,7 +1053,7 @@ class MainActivity : Activity() {
             for ((key, label) in filters) {
                 filterRow.addView(button(label, primary = filter == key) {
                     filter = key; buildFilters(); render()
-                }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(8) })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
             }
         }
         buildFilters()
@@ -1027,6 +1061,7 @@ class MainActivity : Activity() {
         col.addView(spacer(10))
         val search = EditText(this).apply {
             hint = "名前・エリアで検索"
+            minHeight = dp(48)
             setTextColor(pal.text); setHintTextColor(pal.sub)
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat(); setColor(pal.surface); setStroke(dp(1), pal.border)
@@ -1038,7 +1073,7 @@ class MainActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
         }
-        col.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        col.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(spacer(12))
         col.addView(gridBox)
         render()
@@ -1060,7 +1095,7 @@ class MainActivity : Activity() {
                 "assets/badges/spot_${id.toString().padStart(2, '0')}.png"
             }) else null
         col.addView(remoteImage(imgUrl, 120, s.optString("icon").ifBlank { "🏅" }).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(120), dp(120)).apply {
+            layoutParams = LinearLayout.LayoutParams(capDp(120), capDp(120)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
         })
@@ -1080,9 +1115,9 @@ class MainActivity : Activity() {
             col.addView(spacer(16))
             col.addView(button("地図で見る", primary = false) {
                 dialog.dismiss(); showTab("map"); mapView?.centerOn(lat, lng, 16.0)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        dialog.show()
+        showCapped(dialog)
     }
 
     // ----- アバター -----
@@ -1121,7 +1156,7 @@ class MainActivity : Activity() {
                         "assets/avatar_parts/acc_backpack_front.png",
                     ).mapNotNull { resolveAsset(it) }
                     col.addView(layeredImage(defaults, 180).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(180), dp(180)).apply {
+                        layoutParams = LinearLayout.LayoutParams(capDp(180), capDp(180)).apply {
                             gravity = Gravity.CENTER_HORIZONTAL
                         }
                     })
@@ -1166,7 +1201,7 @@ class MainActivity : Activity() {
             }
         }
         previewCard.addView(layeredImage(previewLayers, 200).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(200), dp(200)).apply {
+            layoutParams = LinearLayout.LayoutParams(capDp(200), capDp(200)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
         })
@@ -1239,7 +1274,7 @@ class MainActivity : Activity() {
                 val row = if (i < 3) slotRow1 else slotRow2
                 row.addView(button(label, primary = slot == key) {
                     slot = key; buildSlotRows(); renderParts()
-                }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(8) })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
             }
         }
         buildSlotRows()
@@ -1312,7 +1347,7 @@ class MainActivity : Activity() {
                     "${cost}コインを使ってガチャを1回引きますか？（所持 ${coinBalance}コイン）",
                     "引く") { drawGacha() }
             }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         gachaCard.addView(spacer(14))
         gachaCard.addView(text("排出率", 15f, pal.text, true))
         gachaCard.addView(spacer(6))
@@ -1350,7 +1385,7 @@ class MainActivity : Activity() {
             if (sessionStore.load() == null) {
                 itemsCard.addView(spacer(12))
                 itemsCard.addView(button("Googleでログイン") { startGoogleSignIn() },
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         } else {
             val items = itemsData!!.optJSONArray("items").objects()
@@ -1394,7 +1429,7 @@ class MainActivity : Activity() {
                         else confirmDialog("XPブーストを1個使いますか？", "使う") {
                             useXpBoost()
                         }
-                    }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(8) })
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
                 }
                 val price = if (item.has("coin_price") && !item.isNull("coin_price"))
                     item.optInt("coin_price") else null
@@ -1412,7 +1447,7 @@ class MainActivity : Activity() {
                                 exchangeItem(code, item.optString("name"))
                             }
                         }
-                    }, LinearLayout.LayoutParams(0, dp(40), 1f))
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 }
                 if (hasAction) itemsCard.addView(actions)
                 if (code in setOf("range_ticket", "peek_ticket")) {
@@ -1445,7 +1480,7 @@ class MainActivity : Activity() {
                 col.addView(spacer(12))
                 col.addView(remoteImage(resolveAsset(result.optString("image_path")), 140, "🎁")
                     .apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(140), dp(140)).apply {
+                        layoutParams = LinearLayout.LayoutParams(capDp(140), capDp(140)).apply {
                             gravity = Gravity.CENTER_HORIZONTAL
                         }
                     })
@@ -1526,7 +1561,7 @@ class MainActivity : Activity() {
             modeRow.addView(button(label, primary = Theme.mode(this) == key) {
                 Theme.save(this, key, Theme.darkStart(this), Theme.darkEnd(this))
                 rebuildAll()
-            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(8) })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
         }
         themeCard.addView(modeRow)
         if (Theme.mode(this) == "schedule") {
@@ -1537,15 +1572,15 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             }
             row.addView(text("ダーク開始 ", 14f))
-            row.addView(startInput, LinearLayout.LayoutParams(dp(84), dp(44)))
+            row.addView(startInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(text("  終了 ", 14f))
-            row.addView(endInput, LinearLayout.LayoutParams(dp(84), dp(44)))
+            row.addView(endInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             themeCard.addView(row)
             themeCard.addView(spacer(10))
             themeCard.addView(button("時間を保存", primary = false) {
                 Theme.save(this, "schedule", startInput.text.toString(), endInput.text.toString())
                 rebuildAll()
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         col.addView(themeCard)
         col.addView(spacer(12))
@@ -1560,11 +1595,11 @@ class MainActivity : Activity() {
             executor.execute {
                 tileStore.downloadOffline { s -> handler.post { statusText.text = s } }
             }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         offlineCard.addView(spacer(8))
         offlineCard.addView(button("保存した地図を削除", primary = false) {
             tileStore.clear(); statusText.text = tileStore.statusText()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         col.addView(offlineCard)
         col.addView(spacer(16))
         col.addView(text("バージョン ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", 12f, pal.sub))
@@ -1573,6 +1608,7 @@ class MainActivity : Activity() {
     }
 
     private fun timeInput(value: String) = EditText(this).apply {
+        minHeight = dp(48); minWidth = 0
         setText(value)
         inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
         setTextColor(pal.text)

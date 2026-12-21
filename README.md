@@ -4,7 +4,7 @@ Map Riddle（観コレ）のネイティブKotlin版です。
 
 既存版と共存できるテスト用ビルドです。
 
-- package: `com.mapriddle.android.testing` / versionName `2.6.1-testing` / versionCode 29
+- package: `com.mapriddle.android.testing` / versionName `2.6.2-testing` / versionCode 30
 - アプリ名: 「観コレ Testing」、接続先は本番API
 - ディープリンク `mapriddle://auth` は既存版と同じため、両方インストールされているとGoogleログイン復帰時にアプリ選択ダイアログが出る場合があります。その場合は「観コレ Testing」を選んでください。
 
