@@ -1,4 +1,6 @@
-# Map Riddle ネイティブKotlin版 Testing（v2.6.1-testing）
+# TRYTH-dev-for-Android-Kotlin
+
+Map Riddle（観コレ）のネイティブKotlin版です。
 
 既存版と共存できるテスト用ビルドです。
 

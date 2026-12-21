@@ -1,0 +1,9 @@
+dist/
+apk-build/work-*/
+*.keystore
+*.apk
+*.zip
+.gradle/
+build/
+app/build/
+local.properties
