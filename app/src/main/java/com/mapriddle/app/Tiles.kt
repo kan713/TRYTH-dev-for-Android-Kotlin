@@ -52,7 +52,7 @@ class TileStore(context: Context) {
         (URL("https://tile.openstreetmap.org/$z/$x/$y.png").openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 15_000
-            setRequestProperty("User-Agent", "MapRiddleAndroid/2.6.1 (+https://map-riddle.zyuuuukak1n.dev/)")
+            setRequestProperty("User-Agent", "MapRiddleAndroid/2.7.0.1 (+https://map-riddle.zyuuuukak1n.dev/)")
             setRequestProperty("Referer", "https://map-riddle.zyuuuukak1n.dev/")
         }
 

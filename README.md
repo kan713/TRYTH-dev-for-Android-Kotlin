@@ -4,8 +4,9 @@ Map Riddle（観コレ）のネイティブKotlin版です。
 
 既存版と共存できるテスト用ビルドです。
 
-- package: `com.mapriddle.android.testing` / versionName `2.6.2-testing` / versionCode 30
+- package: `com.mapriddle.android.testing` / versionName `2.7.0.1-testing` / versionCode 31
 - アプリ名: 「観コレ Testing」、接続先は本番API
+- React Native版とバージョン番号を統一して並行開発（v2.7.0.1）
 - ディープリンク `mapriddle://auth` は既存版と同じため、両方インストールされているとGoogleログイン復帰時にアプリ選択ダイアログが出る場合があります。その場合は「観コレ Testing」を選んでください。
 
 ---
@@ -50,7 +51,7 @@ APKは約0.79MB（WebView版約34MB、Drive版Expo APK約141MB）。
    exchange_token.php、並行してpoll_exchange.phpを2秒×最大150回）。
    セッションはKeystore AES-GCM暗号化で保存、Cookieはネイティブ付与。
 2. **地図**: 自前OSMタイル描画View（パン/ピンチズーム/ダブルタップズーム）。
-   タイルはUser-Agent `MapRiddleAndroid/2.6.1 (+https://map-riddle.zyuuuukak1n.dev/)`
+   タイルはUser-Agent `MapRiddleAndroid/2.7.0.1 (+https://map-riddle.zyuuuukak1n.dev/)`
    ＋Referer付きで取得しディスクキャッシュ。スポットマーカー
    （獲得済み=緑/未獲得=青）、タップで詳細シート、現在地ボタン（位置権限）。
    © OpenStreetMap contributors 表記あり。
