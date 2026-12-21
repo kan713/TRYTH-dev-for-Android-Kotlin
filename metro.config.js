@@ -1,0 +1,32 @@
+const path = require('path');
+const { getDefaultConfig } = require('expo/metro-config');
+
+const config = getDefaultConfig(__dirname);
+
+// Bundle-replacement APKs (Drive APK base) lack several native modules
+// added in newer develop (expo-video / expo-audio / expo-sqlite /
+// expo-task-manager / expo-sensors / expo-linear-gradient), so alias them
+// to stubs only when explicitly requested. Normal Gradle/EAS builds are
+// unaffected. See V271_README.md for the stub list and behavior.
+if (process.env.MR_STUB_NATIVE === '1' || process.env.MR_STUB_EXPO_VIDEO === '1') {
+  const stubs = {
+    'expo-video': 'stubs/expo-video.js',
+    'expo-audio': 'stubs/expo-audio.js',
+    'expo-sqlite': 'stubs/expo-sqlite.js',
+    'expo-task-manager': 'stubs/expo-task-manager.js',
+    'expo-sensors': 'stubs/expo-sensors.js',
+    'expo-linear-gradient': 'stubs/expo-linear-gradient.js',
+  };
+  const originalResolveRequest = config.resolver.resolveRequest;
+  config.resolver.resolveRequest = (context, moduleName, platform) => {
+    if (Object.prototype.hasOwnProperty.call(stubs, moduleName)) {
+      return { type: 'sourceFile', filePath: path.resolve(__dirname, stubs[moduleName]) };
+    }
+    if (originalResolveRequest) {
+      return originalResolveRequest(context, moduleName, platform);
+    }
+    return context.resolveRequest(context, moduleName, platform);
+  };
+}
+
+module.exports = config;
