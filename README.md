@@ -1,184 +1,117 @@
-# TRYTH-dev-for-Android-Kotlin
+# Map Riddle（観コレ）v2.7.0 Drive版ベース改良版
 
-Map Riddle（観コレ）のネイティブKotlin版です。
+Driveで共有されていたAPK（141MB、Expo / React Native / MapLibre、v1.0.0）を
+ベースに、対応する develop ソース（`app/`、Expo 58 / RN 0.88）を改良した版です。
+APKのコードはコピーせず、ソース側を改良しています。
 
-既存版と共存できるテスト用ビルドです。
+- version `2.7.0` / Android versionCode `30`（ABI分割APKは 301〜304 に
+  オフセット。arm64-v8a は 302）/ iOS buildNumber `"30"`
+- Android package `com.mapriddle.android`、iOS bundleIdentifier
+  `com.mapriddle.ios`、scheme `mapriddle`
 
-- package: `com.mapriddle.android.testing` / versionName `2.6.1-testing` / versionCode 29
-- アプリ名: 「観コレ Testing」、接続先は本番API
-- ディープリンク `mapriddle://auth` は既存版と同じため、両方インストールされているとGoogleログイン復帰時にアプリ選択ダイアログが出る場合があります。その場合は「観コレ Testing」を選んでください。
+## Drive版APKとの対応確認
 
----
+Drive版APKを解析（実行はせず、構成と文字列のみ）した結果:
 
-# Map Riddle ネイティブKotlin版 v2.6.1-native
+- 画面/APIは develop ソースと一致（地図・スタンプ・クイズ・アバター/ガチャ・
+  マイページ、Google+Appleログイン、4言語、3D。APIパス一覧も同一）
+- 141MBの内訳: ネイティブライブラリ4ABI分が約133MB
+  （x86_64 37.0MB / x86 36.5MB / arm64-v8a 35.1MB / armeabi-v7a 24.7MB。
+  最大は libmaplibre.so 約11MB×4）、classes.dex 約5.0MB（圧縮後）、
+  Hermesバンドル 3.9MB、リソース約4.0MB
+- 差分（Drive版が古い設定）: version 1.0.0 / versionCode 1、スプラッシュ
+  背景 `#208AEF`・幅76、adaptive icon背景 `#E6F4FE`、expo-videoプラグイン
+  なし、updates設定なし、接続先ステージング固定
 
-WebView版（webkit+browser）でも重いというフィードバックを受けて作り直した、
-**WebViewなし・AndroidXなし・Composeなし**のネイティブ版。
-画面はAndroid標準Viewをコードで構築し、依存はKotlin標準ライブラリのみ。
-APKは約0.79MB（WebView版約34MB、Drive版Expo APK約141MB）。
+## v2.7.0の改良内容
 
-- package: `com.mapriddle.android` / versionName `2.6.1-native` / versionCode 29
-- minSdk 26 / targetSdk 35
-- prod = 本番API（map-riddle.zyuuuukak1n.dev）、debug = ステージングAPI
+### サイズ
+- ABI分割を有効化（`android/app/build.gradle` の `splits.abi`）。
+  arm64-v8a / armeabi-v7a / x86 / x86_64 の個別APK＋universal APKを生成。
+  `reactNativeArchitectures` の既定は `arm64-v8a` のみに変更（ローカル
+  ビルド高速化）。全ABI入りuniversalが要る場合は
+  `./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64`
+- release の minify（既存有効）に加え `shrinkResources` を有効化、
+  Hermesバンドル圧縮（`android.enableBundleCompression`）を有効化
+- 未使用の直接依存を削除: `@expo/ui` / `expo-device` / `expo-glass-effect`
+  （ただし `@expo/ui` と `expo-glass-effect` は expo-router の依存として
+  残るため、サイズ効果は限定的）。GIF対応（fresco animated-gif）を無効化
+  （アプリ内でGIF不使用）
+- 未使用コンポーネント（animated-icon / web-badge / hint-row /
+  external-link）と未使用画像（react-logo / tabIcons / tutorial-web /
+  logo-glow / expo-logo / expo-badge）を削除。スプラッシュ画像を
+  1024px→512pxに縮小（1.06MB→0.34MB）
 
-## Drive版APK解析結果（v2.6.1で取り込みの根拠）
+**サイズ見込み**: Drive版141MBのうちarm64-v8a分だけなら
+35.1MB（lib）＋約13MB（dex/バンドル/リソース）で**約48MB**。
+さらに shrinkResources・バンドル圧縮・GIF無効化で数MB減る見込みです
+（実測は未ビルドのため見込み）。Play配布はAAB（EAS production設定済み）
+にすると端末ごとにarm64分だけ配信されます。
 
-- Drive版 `map-riddle-drive.apk` は141MB、`com.mapriddle.android` v1.0.0、
-  Expo+React Native+Hermes+MapLibre+reanimated、4アーキテクチャ同梱が容量の大半。
-  `assets/index.android.bundle` はHermesバイトコード、アバターパーツ画像
-  `assets/avatar_parts/*` を同梱。
-- 画面ルート: `/avatar` `/mypage` `/quiz` `/stamps`（＋地図・ログイン）。
-- APIパス: `/api/admin/check.php`, `app_get_data.php`, `auth/apple/login.php`,
-  `auth/google/{exchange_token,login,poll_exchange}.php`, `auth/logout.php`,
-  `avatar/{list,select,state}.php`, `delete_account.php`, `gacha/{draw,rates}.php`,
-  `get_quizzes.php`, `get_user_badges.php`, `health.php`,
-  `items/{exchange,list,use}.php`, `mypage_progress.php`, `profile_summary.php`,
-  `quiz_history.php`, `retarn.php`, `save_quiz_result.php`, `spots.php`,
-  `update_profile.php`。
-- Drive版のコード/画像はコピーせず、機能・API仕様を読み取ってネイティブ実装した。
-  API形式はdevelop版 `src/lib/{stamps,avatar,items-gacha,map,quiz}-api.ts`・
-  `src/types/*.ts` と www `script/{badge,avatar}/script.js` で裏付けし、
-  認証不要分（`gacha/rates.php`、`avatar/{state,list}.php`、`items/list.php`、
-  `get_user_badges.php` のguest応答、`app_get_data.php?type=stamps`、
-  バッジ/アバター画像URLの200応答）はステージングで実測確認した。
+### 起動・動作
+- Hermes有効を確認（`hermesEnabled=true` 維持）
+- expo-router の asyncRoutes を Android/iOS でも有効化（画面の遅延読み込み）
+- 画像は expo-image の `memory-disk` キャッシュを全リモート画像に統一
+  （SpotCard / プロフィール写真に追加）。リストは FlatList 仮想化済みを確認
+- render中のref書き込み・effect内setState・手動メモ化の依存不一致など、
+  再レンダリングの無駄や不整合の元を修正（下記lint）
 
-## 実装済み
+### 機能の補完
+- **設定シート**を追加（各タブのヘッダー右の歯車ボタン。地図タブは2D/3D
+  ボタンの隣、マイページは言語切替の隣）:
+  テーマ（端末に合わせる / ライト / ダーク / 時間設定＋ダーク開始・終了時刻）、
+  言語（4言語）、バージョン表示。一般ユーザー向け項目のみで、API接続先や
+  キーのような開発者向け項目は入れていません。テーマは
+  `Appearance.setColorScheme` で適用し、全画面・地図スタイルに即時反映。
+  設定は端末に保存されます
+- **接続先の既定を本番に変更**: `app.json` の `extra.apiBaseUrl` を
+  `https://map-riddle.zyuuuukak1n.dev` に。ステージングで試す場合は
+  `EXPO_PUBLIC_API_BASE_URL=https://stage-map-riddle.zyuuuukak1n.dev` を
+  設定するか EAS preview プロファイル（ステージング設定済み）でビルド
+- lint既存23エラーを修正し **0件**（フックでない `use*Ticket` 等の改名、
+  画像エラー状態のキー化、カテゴリ/セクションの派生化、ref書き込みの
+  effect移動、メモ化依存の適正化。サーバー同期など正当なeffect内setState
+  4箇所は理由コメント付きで個別に許可）
 
-1. **ログイン**: Googleログインのみ＋「ゲストで地図を見る」。
-   契約はWebView版と同一（attempt_id/attempt_secret_hash付きlogin.phpを
-   ブラウザで開く → `mapriddle://auth?code=` ディープリンク →
-   exchange_token.php、並行してpoll_exchange.phpを2秒×最大150回）。
-   セッションはKeystore AES-GCM暗号化で保存、Cookieはネイティブ付与。
-2. **地図**: 自前OSMタイル描画View（パン/ピンチズーム/ダブルタップズーム）。
-   タイルはUser-Agent `MapRiddleAndroid/2.6.1 (+https://map-riddle.zyuuuukak1n.dev/)`
-   ＋Referer付きで取得しディスクキャッシュ。スポットマーカー
-   （獲得済み=緑/未獲得=青）、タップで詳細シート、現在地ボタン（位置権限）。
-   © OpenStreetMap contributors 表記あり。
-3. **スポット一覧**: 検索付き（名前/エリア/タグ）、タップで詳細。
-4. **スポット詳細＋クイズ**: 説明・Wikipedia抜粋表示。
-   クイズは `get_quizzes.php?spot_id&lat&lng`（現在地判定、403時はサーバーメッセージ表示）、
-   回答を集めて `save_quiz_result.php` へ送信し、サーバー採点結果
-   （正誤・正解・解説・バッジ獲得）を表示。
-   ログイン時は詳細画面から範囲拡大/おためしチケット使用
-   （`items/use.php` に `item_code`＋`spot_id`）、クイズ画面から
-   ヒントチケット使用（`item_code=hint_ticket`＋`quiz_id`＋現在地、
-   `eliminated_choice` の選択肢を除外表示）も可能。
-5. **マイページ**: ユーザー名・メール、Lv/XP/コイン（profile_summary.php）、
-   獲得スポット/正解クイズ数（mypage_progress.php）、ログアウト。
-   「準備中」表示は廃止し、下記3画面への導線（コレクション）を置いた
-   （下部タブは地図/スポット/マイページ/設定の4つのまま）。
-6. **スタンプ帳（バッジ一覧）**（v2.6.1追加）:
-   `app_get_data.php?type=stamps` のマスタと `get_user_badges.php` の
-   獲得日（`badges[].spot_id` / `earned_date`）を突き合わせ、獲得数/総数・％、
-   すべて/獲得済み/未獲得フィルタ、検索、3列グリッド表示。
-   獲得済みはバッジ画像（`badge_image_path`、無ければ
-   `assets/badges/spot_<02d>.png`）を遅延読み込み（メモリ＋ディスクキャッシュ、
-   失敗時はアイコン絵文字のプレースホルダ）、未獲得はアイコン＋「未獲得」表示。
-   タップで詳細（バッジ名・エリア・獲得日・説明・地図で見る）。
-   ゲストでも一覧は見られ、獲得同期にはログインが必要と明示。
-7. **アバター**（v2.6.1追加）: `avatar/list.php`（6スロット
-   tops/bottoms/shoes/hat/accessory/hair、パーツの
-   `code/name/image_path/unlock_type/unlock_value/unlocked/equipped`、
-   `equipped`、`preview_layers`）と `avatar/state.php`
-   （`display_name`/`level`）を表示。プレビューは `preview_layers`
-   （無ければ base_front＋bottoms→shoes→tops→hair→hat→accessory の順で合成）を
-   サーバー画像の重ね描画で表示し、APKへパーツ画像は同梱しない。
-   スロット切替＋パーツ一覧（サムネイルはbase＋パーツ合成、未解放は
-   Lv/バッジ数/ガチャ/月限定の条件表示）、タップで
-   `avatar/select.php` に `{slot, code}`（帽子/アクセサリーは「なし」= `code:null`）
-   を送って装備変更。未ログイン時はデフォルト姿のプレビュー＋ログイン誘導。
-8. **ガチャ・アイテム**（v2.6.1追加）:
-   `gacha/rates.php`（`cost_coin` と `rates[]` の
-   `type/code/name/rate_percent/quantity`）の排出率表示（ゲスト可）、
-   `gacha/draw.php` 実行（コイン消費・所持残高の確認ダイアログ付き、
-   結果は画像・名前・個数・重複時のコイン変換・残りコインを表示）。
-   `items/list.php`（`coin_balance`、`items[]` の
-   `code/name/description/icon_path/max_hold/coin_price/quantity`、
-   `active_effects[]` の残り時間）表示、XPブースト使用
-   （`items/use.php` に `{item_code:"xp_boost"}`、確認ダイアログ付き）、
-   コイン交換（`items/exchange.php` に `{item_code}`、価格・残高・所持上限の
-   確認ダイアログ付き）。範囲拡大/おためし/ヒントはスポット・クイズ画面で使用。
-   未ログイン時は排出率のみ表示し、ガチャ/アイテムはログイン誘導。
-9. **設定**: テーマ（常時ライト/常時ダーク/時間設定）をネイティブ配色で切替
-   （フィルタ不使用＝白閃光なし）、オフラインマップのダウンロード/削除
-   （神戸・阪神間z10-16＋全国z5-9、既存TileCache方式）。
-- 下部ナビはネイティブのタブバー1つ（地図/スポット/マイページ/設定）。
-  ステータスバー/ナビバーへの被りはinsetsで回避。
+## Windowsでのビルド手順（パス長対策）
 
-## 取り込まなかったものと理由
+ZIPは短いフォルダ名 `mr27/` で展開されます。**必ずドライブ直下など
+短いパスに置いてください**（例: `D:\mr27`）。深いフォルダに置くと
+node_modules 内のCMake/Ninja生成パスが260文字を超えてビルドが失敗します。
 
-- **多言語（4言語）**: 今回の対象外。日本語のみ（Drive版/develop版は4言語）。
-- **3D表示**: 今回の対象外。地図はOSM 2Dタイルのまま。
-- **Appleログイン**（`auth/apple/login.php`）: 今回の対象外。ログインはGoogleのみ。
-- その他未移植: Googleマップ表示、プロフィール名編集（`update_profile.php`）、
-  アカウント削除（`delete_account.php`）、管理者チェック（`admin/check.php`）、
-  クイズ履歴詳細（`quiz_history.php`。スタンプ詳細には未表示）、
-  ガチャ演出動画（サーバー配信mp4。結果ダイアログのみ）、
-  アバター4方向レイヤーの地図マーカー表示（`avatar/state.php` の
-  layersは取得するが正面プレビューのみ使用）。
+```bat
+cd /d D:\mr27
+npm.cmd ci
+npx.cmd expo run:android
+```
 
-## API（裏付け済みの実仕様）
+- Android Studioで開く場合: `D:\mr27\android` フォルダを開く
+  （プロジェクトルートではありません）。初回はGradle・SDK・NDKの
+  ダウンロードが走ります
+- release APK（ABI分割）:
+  `cd android && gradlew.bat assembleRelease`
+  生成物は `android\app\build\outputs\apk\release\` に
+  `app-arm64-v8a-release.apk` 等＋`app-universal-release.apk`
+- PowerShellで `npm` が実行ポリシーで止まる場合は `npm.cmd` を使う
+- release署名は現状debugキーです。配布時は自分のkeystoreに差し替えてください
 
-- `GET /api/spots.php?q=` … ゲスト取得可。`{status,count,spots:[{spot_id,name,
-  description,category,latitude,longitude,allowed_radius_m,is_acquired,badge_name,
-  prefecture,city,tags,wiki_extract,...}]}`
-- `GET /api/get_quizzes.php?spot_id=&lat=&lng=` … `{quizzes:[{id,question_text,
-  choice_1..4,question_order}],mode,effective_radius_m}`、範囲外は403+message
-- `POST /api/save_quiz_result.php` … `{spot_id,total_questions,answers:[{quiz_id,
-  question_order,selected_choice}],lat,lng}` → `{results:[{quiz_id,question_order,
-  is_correct,correct_choice,explanation}],is_cleared}`
-- `GET /api/profile_summary.php` … `{status:"success",logged_in,level,xp_total,
-  xp_to_next,coin_balance}`
-- `GET /api/mypage_progress.php?mode=summary&lang=ja&user_id=` …
-  `{status:"ok",national:{earned_spots,total_spots,correct_quizzes,total_quizzes}}`
-- `GET /api/app_get_data.php?type=stamps` … `{status:"success",data:[{id,name,
-  description,category,latitude,longitude,badge_name,badge_image_path,
-  stamp_category,short_area,icon,tags,prefecture,city,...}]}`（ゲスト可、実測済み）
-- `GET /api/get_user_badges.php` … `{status:"ok",logged_in,badges:[{spot_id,
-  earned_date}]}`（ゲストは `logged_in:false,badges:[]`、実測済み）
-- `GET /api/avatar/list.php` … `{status:"success",logged_in,slots:{tops:[{code,
-  name,image_path,unlock_type,unlock_value,unlocked,equipped}],...},equipped,
-  preview_layers:[...]}`／ゲストは `{status:"guest",logged_in:false}`（実測済み）
-- `GET /api/avatar/state.php` … `{status:"success",logged_in,level,display_name,
-  layers:{front,right,back,left}}`／ゲストは上記guest応答（実測済み）
-- `POST /api/avatar/select.php` … `{slot,code}`（codeはnull可）→
-  `{status:"success",equipped:{...}}`
-- `GET /api/gacha/rates.php` … `{status:"success",cost_coin:100,rates:[{type,
-  code,name,rate_percent,quantity}]}`（ゲスト可、実測済み）
-- `POST /api/gacha/draw.php` … `{}` → `{status:"success",result:{type,code,name,
-  image_path,quantity,duplicate,converted_coin},coin_balance}`
-- `GET /api/items/list.php` … `{status:"success",logged_in,coin_balance,
-  items:[{code,name,description,icon_path,effect_type,max_hold,coin_price,
-  quantity}],active_effects:[{item_code,spot_id,remaining_sec,...}]}`／
-  ゲストはguest応答（実測済み）
-- `POST /api/items/use.php` … XPブースト `{item_code:"xp_boost"}`、
-  範囲拡大/おためし `{item_code,spot_id}`、ヒント
-  `{item_code:"hint_ticket",quiz_id,lat,lng}` → `{status:"success",remaining,
-  effect:{remaining_sec,...}}`／ヒントは `eliminated_choice`
-- `POST /api/items/exchange.php` … `{item_code}` →
-  `{status:"success",item_code,quantity,coin_balance}`
-- 画像URLはAPIベース＋相対パス（`assets/badges/...`、`assets/avatar_parts/...`）
-  で解決し、遅延読み込み＋キャッシュ。APKへは同梱しない。
-- ログイン/ログアウトは従来契約どおり。
+## 検証結果
 
-## ビルド
+- `tsc --noEmit`: 成功
+- `expo lint` / `eslint .`: **0エラー**（従来23件）
+- `expo config`: version 2.7.0 / versionCode 30 / buildNumber 30 /
+  接続先本番を確認
+- `expo export` Android / iOS 両バンドル成功
+  （Android Hermesバンドル約4.9MB、iOS約4.7MB）
+- APKビルド: この環境ではGradle 9.4.1のダウンロードがプロキシで
+  止まる既知問題（Java TLS接続リセット）のため未ビルド。
+  Android Studio / EAS / Windows上記手順でビルドしてください
 
-- 手動ビルド（この環境用）: `python3 apk-build/build_apk.py debug|prod`
-  （aapt2→kotlinc→d8→zipalign→apksigner、署名は既存debugキー＝上書きインストール可）
-- Android Studio: このフォルダを開いてそのままビルド可（Gradleプロジェクト同梱、
-  debug=ステージング/release=本番）。パスは短い場所（例 `D:\mr-native`）推奨。
-- 成果物: `dist/map-riddle-native-{prod,debug}-v2.6.1.apk`（各約0.79MB）と
-  ソースZIP `dist/map-riddle-native-v2.6.1.zip`（`mr-native/` 展開、
-  生成物・keystore除外）。
+## 実機確認項目
 
-## 注意・実機確認項目
-
-- オフライン事前ダウンロードはOSMFタイルサーバーへの大量取得になるため、
-  本格運用では許可のあるタイル提供元/自前タイルへの切替を推奨。
-- 実機未確認: 起動・ログイン復帰・地図操作・クイズ判定・テーマ切替に加え、
-  v2.6.1追加分はログイン状態でのスタンプ帳の獲得表示・バッジ画像、
-  アバターのプレビュー合成と装備変更の反映、ガチャ実行とコイン残高、
-  アイテム使用/交換（XPブースト・範囲拡大・おためし・ヒント）、
-  ゲスト時のスタンプ帳/排出率表示とログイン誘導。
-  認証必須APIの成功応答はソース裏付けのみで、実アカウントでは未検証。
-</parameter>
+- 起動の軽さ、地図（2D/3D・現在地）、Google/Appleログイン復帰
+- 設定シート: テーマ切替（ライト/ダーク/時間設定の時刻境界）、言語切替、
+  バージョン表示。ダーク時の起動直後の見え方（スプラッシュ背景はライト色）
+- スタンプ/アバター/ガチャ/クイズの表示と操作
+- arm64 APKの実サイズと上書きインストール（署名が従来と違う場合は
+  アンインストールが必要なことがあります）

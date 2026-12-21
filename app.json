@@ -1,0 +1,77 @@
+{
+  "expo": {
+    "name": "観コレ",
+    "slug": "kankore",
+    "version": "2.7.0.1",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "mapriddle",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "com.mapriddle.ios",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "buildNumber": "31"
+    },
+    "android": {
+      "package": "com.mapriddle.android",
+      "adaptiveIcon": {
+        "backgroundColor": "#EFEDE1",
+        "foregroundImage": "./assets/images/android-icon-foreground.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "versionCode": 31
+    },
+    "web": {
+      "output": "server",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/5a783728-8650-42b1-bfa1-cffabe8903c3"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#EFEDE1",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200
+        }
+      ],
+      "expo-secure-store",
+      "expo-web-browser",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "周辺の観光スポットとの距離を測り、クイズに挑戦するために現在地を使用します。",
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false
+        }
+      ],
+      "@maplibre/maplibre-react-native",
+      "expo-video"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "apiBaseUrl": "https://map-riddle.zyuuuukak1n.dev",
+      "eas": {
+        "projectId": "5a783728-8650-42b1-bfa1-cffabe8903c3"
+      },
+      "router": {
+        "asyncRoutes": {
+          "web": true,
+          "android": true,
+          "ios": true
+        }
+      }
+    }
+  }
+}
