@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "755296500",
+    "project_id": "kankore-2d9df",
+    "storage_bucket": "kankore-2d9df.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:755296500:android:1ae2de53e86fb6aacf16a1",
+        "android_client_info": {
+          "package_name": "com.mapriddle.android"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCY44iNSJCS28kWk86bD-U-BYSNC_0xtfA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
