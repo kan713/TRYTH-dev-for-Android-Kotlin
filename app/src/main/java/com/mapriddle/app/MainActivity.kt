@@ -214,7 +214,7 @@ class MainActivity : Activity() {
 
     /** ダイアログ幅を画面幅-32dp（最大560dp）に抑えて表示する。 */
     private fun showCapped(dialog: AlertDialog) {
-        showCapped(dialog)
+        dialog.show()
         dialog.window?.setLayout(
             minOf(dp(560), resources.displayMetrics.widthPixels - dp(32)),
             ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -812,7 +812,249 @@ class MainActivity : Activity() {
         c.addView(spacer(8))
         c.addView(button("ガチャ・アイテム", primary = false) { showGachaItems() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        c.addView(spacer(8))
+        c.addView(button("実績", primary = false) { showAchievements() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        c.addView(spacer(8))
+        c.addView(button("ランキング", primary = false) { showRanking() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return c
+    }
+
+    // ----- 実績 / ランキング (v2.7.1) -----
+    // develop c79e38b の app/src/lib/{mypage,ranking}-api.ts・types から読み取った仕様。
+    // 実績: GET /api/achievements.php -> {status:"ok", cleared_spots,
+    //   tiers:[{threshold,bonus_xp,achieved,achieved_at}], next_tier:{threshold,bonus_xp,remaining}|null}
+    //   本番404時はローカルティア定義＋mypage_progressの獲得数で代替表示。
+    // ランキング: GET /api/ranking.php?period=total|weekly|daily&metric=level|stamps|steps&limit=50
+    //   -> {status:"ok", period, metric, my_nickname, ranking:[{rank,user_id,nickname,value,is_me}]}
+    //   組合せ制約: total=level/stamps/steps, weekly・daily=stamps/steps。
+    //   ニックネーム: GET/POST /api/ranking_nickname.php {nickname}（20文字まで）。
+    // 2026-12-21実測: 両APIともステージング401 login required／本番404。
+
+    private fun apiUnavailableText(status: Int, body: String): String = when (status) {
+        404 -> "この機能は接続先サーバーにまだ反映されていません（404）。" +
+            "本番反映後に表示されます。"
+        401, 403 -> serverMessage(body, "ログインが必要です（$status）。")
+        else -> serverMessage(body, "取得できませんでした（$status）。")
+    }
+
+    private fun showAchievements() {
+        loadingScreen("実績")
+        val session = sessionStore.load()
+        executor.execute {
+            val server = api.request("GET", "/api/achievements.php")
+            var progressPath = "/api/mypage_progress.php?mode=summary&lang=ja"
+            session?.userId?.let { progressPath += "&user_id=$it" }
+            val progress = if (session != null) api.request("GET", progressPath) else null
+            handler.post {
+                if (tab != "mypage") return@post
+                val col = column()
+                subHeader(col, "実績")
+                if (session == null) {
+                    loginPrompt(col, "実績の表示にはログインが必要です。")
+                    setContent(scrollOf(col)); return@post
+                }
+                val data = runCatching { JSONObject(server.body) }.getOrNull()
+                val serverTiers = if (server.status == 200 && data?.optString("status") == "ok")
+                    data.optJSONArray("tiers").objects() else emptyList()
+                // サーバー応答があればそれを正とし、無ければ既知ティア＋進捗で算出
+                val localTiers = listOf(
+                    10 to 100, 30 to 200, 50 to 300, 100 to 500,
+                    200 to 800, 300 to 1200, 500 to 2000, 1000 to 5000)
+                val earnedFromProgress = progress?.let {
+                    runCatching {
+                        JSONObject(it.body).optJSONObject("national")?.optInt("earned_spots")
+                    }.getOrNull()
+                }
+                val cleared = if (serverTiers.isNotEmpty()) data!!.optInt("cleared_spots")
+                    else earnedFromProgress
+                val tiers: List<Triple<Int, Int, String?>> = if (serverTiers.isNotEmpty())
+                    serverTiers.map {
+                        Triple(it.optInt("threshold"), it.optInt("bonus_xp"),
+                            if (it.optBoolean("achieved"))
+                                it.optString("achieved_at").ifBlank { "達成済み" } else null)
+                    }
+                else if (cleared != null) localTiers.map {
+                    Triple(it.first, it.second, if (cleared >= it.first) "達成済み" else null)
+                } else emptyList()
+                val c = card()
+                c.addView(text("累計クリア実績", 16f, pal.text, true))
+                c.addView(spacer(6))
+                if (tiers.isEmpty() || cleared == null) {
+                    c.addView(text(apiUnavailableText(server.status, server.body), 14f, pal.sub))
+                } else {
+                    val reached = tiers.count { it.third != null }
+                    c.addView(text("獲得スポット $cleared 件　達成 $reached / ${tiers.size}",
+                        14f, pal.sub))
+                    val nextTier = data?.optJSONObject("next_tier")
+                    val nextLocal = tiers.firstOrNull { it.third == null }
+                    c.addView(text(when {
+                        nextTier != null ->
+                            "次は ${nextTier.optInt("threshold")} 件" +
+                                "（あと ${nextTier.optInt("remaining")} 件）で" +
+                                " +${nextTier.optInt("bonus_xp")} XP"
+                        nextLocal != null ->
+                            "次は ${nextLocal.first} 件（あと ${nextLocal.first - cleared} 件）で" +
+                                " +${nextLocal.second} XP"
+                        else -> "全ティア達成済みです。"
+                    }, 14f, pal.sub))
+                    if (serverTiers.isEmpty()) {
+                        c.addView(spacer(6))
+                        c.addView(text("※サーバー実績は未反映のため、獲得スポット数から算出しています。",
+                            12f, pal.sub))
+                    }
+                    c.addView(spacer(10))
+                    addGrid(c, tiers.size, 2) { i ->
+                        val (threshold, bonus, achievedAt) = tiers[i]
+                        miniCard().apply {
+                            addView(text(if (achievedAt != null) "🏆" else "🔒", 20f, pal.sub)
+                                .apply { gravity = Gravity.CENTER })
+                            addView(text("$threshold 件クリア", 14f, pal.text, true)
+                                .apply { gravity = Gravity.CENTER })
+                            addView(text("+$bonus XP", 12f, pal.sub)
+                                .apply { gravity = Gravity.CENTER })
+                            addView(text(
+                                achievedAt ?: "あと ${maxOf(0, threshold - cleared)} 件",
+                                12f, pal.sub).apply { gravity = Gravity.CENTER })
+                        }
+                    }
+                }
+                col.addView(c)
+                setContent(scrollOf(col))
+            }
+        }
+    }
+
+    private fun chipRow(options: List<Pair<String, String>>, selected: String,
+                        onPick: (String) -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((key, label) in options) {
+            val b = button(label, primary = key == selected) { onPick(key) }
+            b.textSize = 13f
+            row.addView(b, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { if (row.childCount > 0) leftMargin = dp(8) })
+        }
+        return row
+    }
+
+    private fun showRanking(period: String = "total", metric: String = "level") {
+        // 期間×指標の組合せ制約（develop ranking-api.ts）
+        val allowed = when (period) {
+            "total" -> listOf("level", "stamps", "steps")
+            else -> listOf("stamps", "steps")
+        }
+        val useMetric = if (metric in allowed) metric else allowed.first()
+        loadingScreen("ランキング")
+        val session = sessionStore.load()
+        executor.execute {
+            val server = api.request("GET",
+                "/api/ranking.php?period=$period&metric=$useMetric&limit=50")
+            handler.post {
+                if (tab != "mypage") return@post
+                val col = column()
+                subHeader(col, "ランキング")
+                if (session == null) {
+                    loginPrompt(col, "ランキングの表示にはログインが必要です。")
+                    setContent(scrollOf(col)); return@post
+                }
+                col.addView(chipRow(
+                    listOf("total" to "総合", "weekly" to "週間", "daily" to "今日"), period
+                ) { showRanking(it, useMetric) })
+                col.addView(spacer(8))
+                val metricLabels = mapOf(
+                    "level" to "レベル", "stamps" to "スタンプ", "steps" to "歩数")
+                col.addView(chipRow(
+                    allowed.map { it to (metricLabels[it] ?: it) }, useMetric
+                ) { showRanking(period, it) })
+                col.addView(spacer(12))
+                val c = card()
+                val data = runCatching { JSONObject(server.body) }.getOrNull()
+                val items = if (server.status == 200 && data?.optString("status") == "ok")
+                    data.optJSONArray("ranking").objects() else emptyList()
+                when {
+                    server.status != 200 || data?.optString("status") != "ok" ->
+                        c.addView(text(apiUnavailableText(server.status, server.body), 14f, pal.sub))
+                    items.isEmpty() ->
+                        c.addView(text("表示できるランキングがありませんでした。", 14f, pal.sub))
+                    else -> {
+                        val unit = when (useMetric) {
+                            "level" -> "Lv "; "stamps" -> ""; else -> ""
+                        }
+                        val suffix = when (useMetric) {
+                            "stamps" -> " 個"; "steps" -> " 歩"; else -> ""
+                        }
+                        items.forEach { item ->
+                            val isMe = item.optBoolean("is_me")
+                            val row = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(4), dp(8), dp(4), dp(8))
+                            }
+                            row.addView(text("${item.optInt("rank")} 位", 15f,
+                                if (isMe) pal.accent else pal.text, true),
+                                LinearLayout.LayoutParams(dp(64),
+                                    ViewGroup.LayoutParams.WRAP_CONTENT))
+                            row.addView(text(
+                                item.optString("nickname").ifBlank { "ユーザー" } +
+                                    if (isMe) "（あなた）" else "",
+                                15f, pal.text, isMe).apply {
+                                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                            }, LinearLayout.LayoutParams(
+                                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                            row.addView(text("$unit${item.optInt("value")}$suffix",
+                                14f, pal.sub))
+                            c.addView(row)
+                        }
+                    }
+                }
+                col.addView(c)
+                col.addView(spacer(12))
+                val myNickname = data?.optString("my_nickname")?.ifBlank { null }
+                col.addView(button(
+                    if (myNickname != null) "ランキング用ニックネーム：$myNickname（変更）"
+                    else "ランキング用ニックネームを設定", primary = false
+                ) { editRankingNickname(myNickname, period, useMetric) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT))
+                setContent(scrollOf(col))
+            }
+        }
+    }
+
+    private fun editRankingNickname(current: String?, period: String, metric: String) {
+        val input = EditText(this).apply {
+            setText(current.orEmpty())
+            hint = "20文字まで"
+            setSingleLine(true)
+            setTextColor(pal.text)
+        }
+        showCapped(AlertDialog.Builder(this)
+            .setTitle("ランキング用ニックネーム")
+            .setView(input)
+            .setPositiveButton("保存") { _, _ ->
+                val nickname = input.text.toString().trim(' ', '　', '\t', '\n', '\r')
+                when {
+                    nickname.isEmpty() -> toast("ニックネームを入力してください")
+                    nickname.codePointCount(0, nickname.length) > 20 ->
+                        toast("ニックネームは20文字までです")
+                    else -> executor.execute {
+                        val res = api.request("POST", "/api/ranking_nickname.php",
+                            JSONObject().put("nickname", nickname).toString())
+                        val ok = res.status == 200 && runCatching {
+                            JSONObject(res.body).optString("status") == "ok"
+                        }.getOrDefault(false)
+                        handler.post {
+                            toast(if (ok) "ニックネームを保存しました"
+                                else apiUnavailableText(res.status, res.body))
+                            if (ok) showRanking(period, metric)
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("キャンセル", null)
+            .create())
     }
 
     private fun subHeader(col: LinearLayout, title: String) {
