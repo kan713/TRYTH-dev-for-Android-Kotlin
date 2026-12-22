@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router, useFocusEffect, useNavigation } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import * as Updates from 'expo-updates';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +15,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   useColorScheme,
   View,
@@ -23,6 +25,7 @@ import { LanguageSelector } from '@/components/i18n/LanguageSelector';
 import { SettingsButton } from '@/components/settings/SettingsButton';
 import { AccountDeletionSection } from '@/components/mypage/AccountDeletionSection';
 import { AchievementsSectionCard } from '@/components/mypage/AchievementsSectionCard';
+import { BonusSectionCard } from '@/components/mypage/BonusSectionCard';
 import { DebugModeSection } from '@/components/mypage/DebugModeSection';
 import { FootprintStepsCard } from '@/components/mypage/FootprintStepsCard';
 import { ProfileHeaderCard } from '@/components/mypage/ProfileHeaderCard';
@@ -43,6 +46,13 @@ import { useI18n } from '@/i18n';
 import { signInWithGoogle } from '@/lib/auth';
 import { isStoreBuild } from '@/lib/build-channel';
 import { getPrivacyUrl, getSpotAdminUrl, getTermsUrl } from '@/lib/mypage-api';
+import {
+  disableNotifications,
+  enableNotifications,
+  isPushOptIn,
+  unregisterCurrentDeviceToken,
+} from '@/lib/notifications';
+import { fetchAnnouncements } from '@/lib/notifications-api';
 import { useAuthStore } from '@/stores/auth-store';
 
 function formatOtaDiagnostics(): string {
@@ -97,6 +107,40 @@ export default function MyPageScreen() {
 
   const storeUser = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
+  const isSignedIn = useAuthStore((state) => state.status === 'signedIn');
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [pushEnabled, setPushEnabled] = useState<boolean | null>(null);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    if (isSignedIn) {
+      void fetchAnnouncements().then((data) => {
+        if (active) setUnreadCount(data.unreadCount);
+      }).catch(() => undefined);
+      void isPushOptIn().then((enabled) => {
+        if (active) setPushEnabled(enabled);
+      });
+    }
+    return () => { active = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- upstream develop code; intentional (see V272_README.md)
+  }, [isSignedIn, storeUser?.id]));
+
+  async function togglePush(enabled: boolean) {
+    setPushEnabled(null);
+    try {
+      if (enabled) {
+        const result = await enableNotifications();
+        setPushEnabled(result === 'granted');
+        if (result === 'denied') Alert.alert(t('notifications.permissionDenied'));
+      } else {
+        await disableNotifications();
+        setPushEnabled(false);
+      }
+    } catch {
+      setPushEnabled(await isPushOptIn());
+      Alert.alert(t('common.error'));
+    }
+  }
 
   const currentUserQuery = useCurrentUser();
   const isLinked = currentUserQuery.data
@@ -240,6 +284,11 @@ export default function MyPageScreen() {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
     try {
+      try {
+        await unregisterCurrentDeviceToken();
+      } catch {
+        // Always continue with logout.
+      }
       await logout();
     } finally {
       setIsLoggingOut(false);
@@ -393,6 +442,8 @@ export default function MyPageScreen() {
                     onRetry={() => void refetchAchievements()}
                   />
 
+                  <BonusSectionCard bonus={profileSummaryQuery.data?.bonus ?? null} />
+
                   <AccountDeletionSection
                     visible={isLinked}
                     isDeleting={deleteAccountMutation.isPending}
@@ -429,6 +480,36 @@ export default function MyPageScreen() {
                   </Pressable>
                 </View>
               )}
+
+              <View style={[styles.notificationCard, { backgroundColor: palette.cardBg, borderColor: palette.cardBorder }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push('/announcements')}
+                  style={({ pressed }) => [styles.notificationRow, pressed && styles.pressed]}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={{ color: palette.textMain }}>{t('notifications.title')}</Text>
+                    {unreadCount > 0 && <Text style={styles.unreadBadge}>{unreadCount}</Text>}
+                  </View>
+                  <SymbolView
+                    name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                    tintColor={palette.textSub}
+                    size={14}
+                  />
+                </Pressable>
+                <View style={[styles.notificationRow, { borderTopWidth: 1, borderColor: palette.cardBorder }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: palette.textMain }}>{t('notifications.settings')}</Text>
+                    <Text style={{ color: palette.textSub, fontSize: 12 }}>{t('notifications.settingsDesc')}</Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel={t('notifications.settings')}
+                    value={pushEnabled === true}
+                    disabled={pushEnabled === null}
+                    onValueChange={togglePush}
+                  />
+                </View>
+              </View>
 
               {/* Legal footer links (matching Web html/mypage.html lines 162-166) */}
               <View style={styles.footer}>
@@ -475,6 +556,15 @@ export default function MyPageScreen() {
 }
 
 const styles = StyleSheet.create({
+  notificationCard: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 16 },
+  notificationRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    gap: 12, paddingVertical: 14,
+  },
+  unreadBadge: {
+    backgroundColor: '#B91C1C', color: '#FFFFFF', fontWeight: '700',
+    borderRadius: 12, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden',
+  },
   flex: {
     flex: 1,
   },

@@ -46,6 +46,7 @@ const METRIC_LABEL_KEYS: Readonly<Record<RankingMetric, TranslationKey>> = {
  * - Two tab rows: period (`total` / `weekly` / `daily`) and metric (`level` / `stamps` / `steps`).
  * - Disables invalid period × metric combinations (`weekly` / `daily` disallow `level`) and
  *   resets the metric to the first allowed one when switching periods.
+ * - Shows a note explaining why Weekly and Daily rankings exclude Level.
  * - Fetches `GET /api/ranking.php?period=...&metric=...&limit=50` via `useRanking`.
  * - Renders rank (🥇/🥈/🥉 or `{{rank}}位`), nickname (+ `（あなた）` when `isMe`), and
  *   metric-formatted value (`Lv {value}`, `{value}個`, `{value}歩`).
@@ -507,6 +508,7 @@ export default function RankingScreen() {
               accessibilityRole="tab"
               accessibilityState={{ selected: isActive, disabled: !isAllowed }}
               accessibilityLabel={label}
+              accessibilityHint={!isAllowed ? t('ranking.metricLevelNote') : undefined}
               disabled={!isAllowed}
               onPress={() => handleSelectMetric(tabMetric)}
               style={({ pressed }) => [
@@ -545,6 +547,11 @@ export default function RankingScreen() {
           );
         })}
       </View>
+      {period !== 'total' && (
+        <Text style={[styles.metricNote, { color: palette.textSub }]}>
+          {t('ranking.metricLevelNote')}
+        </Text>
+      )}
     </View>
   );
 
@@ -663,6 +670,13 @@ const styles = StyleSheet.create({
   },
   metricTabActiveText: {
     color: '#FFFFFF',
+  },
+  metricNote: {
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+    marginTop: 2,
+    fontSize: 12,
+    textAlign: 'center',
   },
   list: {
     flex: 1,

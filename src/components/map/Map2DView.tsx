@@ -71,15 +71,18 @@ import {
   USER_RANGE_CIRCLE_FILL_OPACITY,
   USER_RANGE_CIRCLE_STROKE_COLOR,
   USER_RANGE_CIRCLE_STROKE_OPACITY,
+  MAIN_FOG_BELOW_LAYER_ID,
   ZOOM_CONTROL_STEP,
 } from '@/constants/map';
 import { useCustomMapStyle } from './useCustomMapStyle';
 import { MainMapBrightness } from './MainMapBrightness';
 import { MainMapFog, useFogViewport } from './MainMapFog';
 import type { FogCell } from './fogGeometry';
+import { recordBreadcrumb } from '@/lib/breadcrumbs';
 import { FootprintOverlay, type FootprintOverlayData } from '@/components/map/FootprintOverlay';
 import { Colors } from '@/constants/theme';
 import { useI18n } from '@/i18n';
+import { normalizeHeadingDeg } from '@/lib/avatar-marker';
 import { computeSpotsBounds, createRangeCircleGeoJson } from '@/lib/geo';
 import type {
   Coordinates,
@@ -163,7 +166,10 @@ export function Map2DView({
   onConsumeFocusTarget,
   onViewportIdle,
 }: Map2DViewProps) {
-  const { customStyle, fallback } = useCustomMapStyle();
+  const { customStyle, fallback } = useCustomMapStyle(userLocation);
+  const fogBelowLayerId = customStyle?.layers.some((layer) => layer.id === MAIN_FOG_BELOW_LAYER_ID)
+    ? MAIN_FOG_BELOW_LAYER_ID
+    : undefined;
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme === 'dark' ? 'dark' : 'light'];
   const { t } = useI18n();
@@ -182,12 +188,21 @@ export function Map2DView({
   const initialViewCancelledRef = useRef<boolean>(Boolean(restoredViewport));
   const lastAppliedFocusKeyRef = useRef<string | null>(null);
   const currentZoomRef = useRef<number>(initialZoom);
+  const currentBearingRef = useRef<number>(0);
   const playbackRef = useRef<UserAvatarMarkerHandle>(null);
   const avatarMarkerRef = useRef<UserAvatarMarkerHandle>(null);
   const viewportRef = useRef<MapViewport>({
     center: initialCenter,
     zoom: initialZoom,
   });
+
+  const syncAvatarCameraBearing = useCallback((bearing: number) => {
+    if (!Number.isFinite(bearing)) return;
+    const normalized = normalizeHeadingDeg(bearing);
+    currentBearingRef.current = normalized;
+    avatarMarkerRef.current?.setCameraBearing(normalized);
+    playbackRef.current?.setCameraBearing(normalized);
+  }, []);
 
   const syncAvatarZoomScale = useCallback((zoom: number) => {
     avatarMarkerRef.current?.setZoom(zoom);
@@ -199,6 +214,7 @@ export function Map2DView({
   useEffect(() => {
     if (hasUserLocation) {
       avatarMarkerRef.current?.setZoom(currentZoomRef.current);
+      avatarMarkerRef.current?.setCameraBearing(currentBearingRef.current);
     }
   }, [hasUserLocation]);
 
@@ -345,6 +361,7 @@ export function Map2DView({
         typeof rawPadding === 'number'
           ? { top: rawPadding, right: rawPadding, bottom: rawPadding, left: rawPadding }
           : rawPadding ?? FIT_BOUNDS_PADDING;
+      recordBreadcrumb('map2d.camera.focus');
       cameraRef.current?.fitBounds(focusTarget.bounds, {
         padding,
         duration: CAMERA_ANIMATION_DURATION_MS,
@@ -453,17 +470,19 @@ export function Map2DView({
 
   const handleRegionWillChange = useCallback(
     (event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+      syncAvatarCameraBearing(event.nativeEvent.bearing);
       if (event.nativeEvent.userInteraction) {
         stopFollowing?.();
         cancelInitialView();
         setIsFollowingUser(false);
       }
     },
-    [cancelInitialView, stopFollowing]
+    [cancelInitialView, stopFollowing, syncAvatarCameraBearing]
   );
 
   const handleRegionDidChange = useCallback(
     (event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+      syncAvatarCameraBearing(event.nativeEvent.bearing);
       updateFogBounds(event.nativeEvent.bounds);
       const { center, zoom } = event.nativeEvent;
       if (Number.isFinite(zoom)) {
@@ -484,7 +503,7 @@ export function Map2DView({
         onViewportIdle?.(viewportRef.current);
       }
     },
-    [onViewportIdle, syncAvatarZoomScale, updateFogBounds]
+    [onViewportIdle, syncAvatarCameraBearing, syncAvatarZoomScale, updateFogBounds]
   );
 
   // Handle tap on clusters and individual spot pins.
@@ -557,6 +576,7 @@ export function Map2DView({
   }, [selectedSpot, onSelectSpot, footprintOverlay]);
 
   const handleLocatePress = useCallback(async () => {
+    recordBreadcrumb('map2d.camera.locate');
     cancelInitialView();
     stopFollowing?.();
     const coords = await onRequestLocate();
@@ -575,6 +595,7 @@ export function Map2DView({
 
   const handleZoomStep = useCallback(
     async (delta: number) => {
+      recordBreadcrumb('map2d.camera.zoom');
       stopFollowing?.();
       cancelInitialView();
       let baseZoom = currentZoomRef.current;
@@ -636,13 +657,14 @@ export function Map2DView({
 
         {/* [fog] */}
         <MainMapFog
+          belowLayerId={fogBelowLayerId}
           cells={fogCells}
           bounds={fogBounds}
           fallbackCenter={initialCenter}
         />
 
         {/* [brightness] */}
-        <MainMapBrightness />
+        <MainMapBrightness coords={userLocation} strength={customStyle ? 'reduced' : 'full'} />
 
         {/* [range] 50m Check-in Range Circle around User Location */}
         <GeoJSONSource id="user-range-source" data={userRangeCircleGeoJson}>
@@ -836,6 +858,8 @@ export function Map2DView({
             userLocation={userLocation}
             movementCourseDeg={userCourseDeg}
             initialZoom={initialZoom}
+            // eslint-disable-next-line react-hooks/refs -- upstream develop code; intentional (see V272_README.md)
+            initialCameraBearingDeg={currentBearingRef.current}
             mode="2d"
           />
         ) : null}
@@ -885,8 +909,12 @@ export function Map2DView({
         {/* [footprints] */}
         {footprintOverlay ? (
           <FootprintOverlay
+            coords={userLocation}
             markerRef={playbackRef}
-            initialZoom={initialZoom}
+            // eslint-disable-next-line react-hooks/refs -- upstream develop code; intentional (see V272_README.md)
+            initialZoom={currentZoomRef.current}
+            // eslint-disable-next-line react-hooks/refs -- upstream develop code; intentional (see V272_README.md)
+            initialCameraBearingDeg={currentBearingRef.current}
             variant="2d"
             {...footprintOverlay}
           />

@@ -17,6 +17,7 @@ import {
   DEFAULT_CHECKIN_RADIUS_M,
   EXPANDED_CHECKIN_RADIUS_M,
 } from '@/constants/map';
+import { recordBreadcrumb } from '@/lib/breadcrumbs';
 import { Colors, Spacing } from '@/constants/theme';
 import { useDebugState } from '@/hooks/use-debug';
 import { MAP_QUERY_KEYS } from '@/hooks/use-map-spots';
@@ -295,6 +296,7 @@ export function SpotCard({
   };
 
   const handleQuizPress = () => {
+    recordBreadcrumb('checkin.attempt');
     if (canPeek) {
       onOpenQuiz({ spot, mode: 'peek', userLocation });
       return;

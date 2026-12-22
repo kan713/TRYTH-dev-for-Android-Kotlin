@@ -2,7 +2,7 @@ import { UserAvatarMarker, type UserAvatarMarkerHandle } from './UserAvatarMarke
 import type { Coordinates } from '@/types/map';
 import type { Ref } from 'react';
 import { GeoJSONSource, Layer } from '@maplibre/maplibre-react-native';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import {
   BADGE_PIN_BORDER_COLOR,
@@ -12,7 +12,8 @@ import {
   BADGE_PIN_SELECTED_CIRCLE_RADIUS,
   BADGE_PIN_SELECTED_ICON_SCALE,
 } from '@/constants/map';
-import { Colors } from '@/constants/theme';
+import { timeBlendAt } from './brightnessModel';
+import { trackLineColorForBlend } from './timePalette';
 import type { FootprintPoint } from '@/lib/footprints';
 
 import {
@@ -22,7 +23,16 @@ import {
   type VisitedSpotItem,
 } from './footprintOverlayModel';
 
-const BRAND_GREEN = Colors.light.primary;
+export function useTrackLineColor(coords: Coordinates | null) {
+  const [blend, setBlend] = useState(() => timeBlendAt(new Date(), coords));
+  useEffect(() => {
+    const refresh = () => setBlend(timeBlendAt(new Date(), coords));
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => clearInterval(timer);
+  }, [coords]);
+  return trackLineColorForBlend(blend);
+}
 
 export interface FootprintOverlayData {
   playback?: {
@@ -38,11 +48,12 @@ export interface FootprintOverlayData {
 }
 
 export function FootprintOverlay({
-  variant, initialZoom, markerRef, playback,
+  variant, initialZoom, initialCameraBearingDeg, markerRef, playback, coords = null,
   points,
   visitedItems,
   onVisitedSpotPress,
-}: FootprintOverlayData & { variant: '2d' | '3d'; initialZoom: number; markerRef: Ref<UserAvatarMarkerHandle> }) {
+}: FootprintOverlayData & { coords?: Coordinates | null; variant: '2d' | '3d'; initialZoom: number; initialCameraBearingDeg?: number; markerRef: Ref<UserAvatarMarkerHandle> }) {
+  const trackColor = useTrackLineColor(coords);
   const suffix = variant === '3d' ? '-3d' : '';
   const trajectoryLineGeoJson = useMemo(() => buildTrajectoryGeoJson(points), [points]);
   const singlePointGeoJson = useMemo(() => buildSinglePointGeoJson(points), [points]);
@@ -59,7 +70,7 @@ export function FootprintOverlay({
             'line-join': 'round',
           }}
           paint={{
-            'line-color': BRAND_GREEN,
+            'line-color': trackColor,
             'line-width': 4,
             'line-opacity': 0.92,
           }}
@@ -72,7 +83,7 @@ export function FootprintOverlay({
           type="circle"
           paint={{
             'circle-radius': 7,
-            'circle-color': BRAND_GREEN,
+            'circle-color': trackColor,
             'circle-stroke-width': 2.5,
             'circle-stroke-color': '#FFFFFF',
           }}
@@ -134,6 +145,7 @@ export function FootprintOverlay({
           userLocation={playback.coordinate}
           movementCourseDeg={playback.bearing}
           initialZoom={initialZoom}
+          initialCameraBearingDeg={initialCameraBearingDeg}
           mode={variant}
         />
       )}

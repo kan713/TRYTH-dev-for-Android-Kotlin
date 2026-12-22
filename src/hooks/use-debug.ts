@@ -18,6 +18,7 @@ import {
   debugGrantPart,
   debugGrantStamp,
   debugGrantXpDelta,
+  debugChangeNickname,
   debugResetAchievements,
   debugResetFirstClear,
   debugResetPlayData,
@@ -25,7 +26,10 @@ import {
   debugSetMockLocation,
   debugSetXpLevel,
   debugToggle,
+  debugUpdateSpot,
+  fetchDebugSpots,
   fetchDebugState,
+  type DebugSpotsQuery,
   type DebugActionOutcome,
   type DebugAuthOutcome,
   type DebugClearMockLocationResult,
@@ -37,6 +41,7 @@ import {
   type DebugGrantStampAllResult,
   type DebugGrantStampResult,
   type DebugGrantXpResult,
+  type DebugChangeNicknameResult,
   type DebugResetAchievementsResult,
   type DebugResetFirstClearResult,
   type DebugResetPlayDataResult,
@@ -56,6 +61,8 @@ import type { StampMasterApiItem } from '@/types/stamps';
  * (quiz submit, item use, avatar equip) also keep the debug status display current.
  */
 export const DEBUG_QUERY_KEYS = {
+  spotsRoot: ['profile', 'debugSpots'] as const,
+  spots: (paramsKey: string) => ['profile', 'debugSpots', paramsKey] as const,
   state: ['profile', 'debugState'] as const,
 };
 
@@ -341,6 +348,23 @@ export function useDebugGrantAllParts() {
   });
 }
 
+export function useDebugChangeNickname() {
+  const queryClient = useQueryClient();
+
+  return useMutation<DebugActionOutcome<DebugChangeNicknameResult>, Error, string>({
+    mutationFn: debugChangeNickname,
+    onSuccess: async (outcome) => {
+      if (outcome.ok) {
+        await invalidateKeys(queryClient, [
+          DEBUG_QUERY_KEYS.state,
+          MYPAGE_QUERY_KEYS.profileAll,
+          RANKING_QUERY_KEYS.all,
+        ]);
+      }
+    },
+  });
+}
+
 export function useDebugResetQuizHistory() {
   const queryClient = useQueryClient();
 
@@ -414,6 +438,32 @@ export function useDebugResetPlayData() {
           RANKING_QUERY_KEYS.all,
         ]);
       }
+    },
+  });
+}
+
+/** Keeps each filter combination in its own cache entry. */
+export function useDebugSpots(query: DebugSpotsQuery, enabled = true) {
+  const { verdict, status, flaggedOnly, q, prefecture } = query;
+  const paramsKey = JSON.stringify([verdict, status, !!flaggedOnly, q || '', prefecture || '']);
+  return useQuery({
+    queryKey: DEBUG_QUERY_KEYS.spots(paramsKey),
+    queryFn: ({ signal }) => fetchDebugSpots(query, signal),
+    enabled: enabled && !isStoreBuild(),
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+/** Refreshes both review lists and map pins after a successful edit. */
+export function useDebugUpdateSpot() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: debugUpdateSpot,
+    onSuccess: (outcome) => {
+      if (!outcome.ok) return;
+      void client.invalidateQueries({ queryKey: DEBUG_QUERY_KEYS.spotsRoot });
+      void client.invalidateQueries({ queryKey: MAP_QUERY_KEYS.spots });
     },
   });
 }

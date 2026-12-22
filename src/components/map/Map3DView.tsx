@@ -74,15 +74,20 @@ import {
   ROUTE_LINE_MAIN_WIDTH,
   SELECTED_PIN_ICON_SIZE,
   SPOT_FOCUS_ZOOM,
+  MAIN_FOG_BELOW_LAYER_ID,
   ZOOM_CONTROL_STEP,
 } from '@/constants/map';
 import { useCustomMapStyle } from './useCustomMapStyle';
+import { timeBlendAt } from './brightnessModel';
+import { gradeColor } from './timePalette';
 import { MainMapBrightness } from './MainMapBrightness';
 import { MainMapFog, useFogViewport } from './MainMapFog';
 import type { FogCell } from './fogGeometry';
+import { recordBreadcrumb } from '@/lib/breadcrumbs';
 import { FootprintOverlay, type FootprintOverlayData } from '@/components/map/FootprintOverlay';
 import { Colors } from '@/constants/theme';
 import { useI18n } from '@/i18n';
+import { normalizeHeadingDeg } from '@/lib/avatar-marker';
 import { createRangeCircleGeoJson } from '@/lib/geo';
 import type {
   Coordinates,
@@ -163,7 +168,17 @@ export function Map3DView({
   onStyleReady,
   onStyleError,
 }: Map3DViewProps) {
-  const { customStyle, fallback } = useCustomMapStyle();
+  const { customStyle, fallback } = useCustomMapStyle(userLocation);
+  const [timeBlend, setTimeBlend] = useState(() => timeBlendAt(new Date(), userLocation));
+  useEffect(() => {
+    const refresh = () => setTimeBlend(timeBlendAt(new Date(), userLocation));
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => clearInterval(timer);
+  }, [userLocation]);
+  const fogBelowLayerId = customStyle?.layers.some((layer) => layer.id === MAIN_FOG_BELOW_LAYER_ID)
+    ? MAIN_FOG_BELOW_LAYER_ID
+    : undefined;
   const colorScheme = useColorScheme();
   const colors = Colors[colorScheme === 'dark' ? 'dark' : 'light'];
   const { t } = useI18n();
@@ -179,12 +194,21 @@ export function Map3DView({
   const initialCenter = initialViewport.center;
 
   const currentZoomRef = useRef<number>(clampedInitialZoom);
+  const currentBearingRef = useRef<number>(MAP_3D_DEFAULT_BEARING);
   const playbackRef = useRef<UserAvatarMarkerHandle>(null);
   const avatarMarkerRef = useRef<UserAvatarMarkerHandle>(null);
   const viewportRef = useRef<MapViewport>({
     center: initialCenter,
     zoom: clampedInitialZoom,
   });
+
+  const syncAvatarCameraBearing = useCallback((bearing: number) => {
+    if (!Number.isFinite(bearing)) return;
+    const normalized = normalizeHeadingDeg(bearing);
+    currentBearingRef.current = normalized;
+    avatarMarkerRef.current?.setCameraBearing(normalized);
+    playbackRef.current?.setCameraBearing(normalized);
+  }, []);
 
   const syncAvatarZoomScale = useCallback((zoom: number) => {
     avatarMarkerRef.current?.setZoom(zoom);
@@ -196,6 +220,7 @@ export function Map3DView({
   useEffect(() => {
     if (hasUserLocation) {
       avatarMarkerRef.current?.setZoom(currentZoomRef.current);
+      avatarMarkerRef.current?.setCameraBearing(currentBearingRef.current);
     }
   }, [hasUserLocation]);
   const hasStyleLoadedRef = useRef<boolean>(false);
@@ -329,6 +354,7 @@ export function Map3DView({
           ? { top: rawPadding, right: rawPadding, bottom: rawPadding, left: rawPadding }
           : rawPadding ?? FIT_BOUNDS_PADDING;
       try {
+        recordBreadcrumb('map3d.camera.focus');
         cameraRef.current?.fitBounds(focusTarget.bounds, {
           padding,
           duration: CAMERA_ANIMATION_DURATION_MS,
@@ -421,16 +447,18 @@ export function Map3DView({
 
   const handleRegionWillChange = useCallback(
     (event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+      syncAvatarCameraBearing(event.nativeEvent.bearing);
       if (event.nativeEvent.userInteraction) {
         stopFollowing?.();
         setIsFollowingUser(false);
       }
     },
-    [stopFollowing]
+    [stopFollowing, syncAvatarCameraBearing]
   );
 
   const handleRegionDidChange = useCallback(
     (event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+      syncAvatarCameraBearing(event.nativeEvent.bearing);
       updateFogBounds(event.nativeEvent.bounds);
       const { center, zoom } = event.nativeEvent;
       if (Number.isFinite(zoom)) {
@@ -451,7 +479,7 @@ export function Map3DView({
         onViewportIdle?.(viewportRef.current);
       }
     },
-    [onViewportIdle, syncAvatarZoomScale, updateFogBounds]
+    [onViewportIdle, syncAvatarCameraBearing, syncAvatarZoomScale, updateFogBounds]
   );
 
   const handleSourcePress = useCallback(
@@ -481,6 +509,7 @@ export function Map3DView({
   }, [selectedSpot, onSelectSpot, footprintOverlay]);
 
   const handleLocatePress = useCallback(async () => {
+    recordBreadcrumb('map3d.camera.locate');
     stopFollowing?.();
     const coords = await onRequestLocate();
     if (!coords) {
@@ -501,6 +530,7 @@ export function Map3DView({
   }, [onRequestLocate, stopFollowing]);
 
   const handleZoomStep = useCallback(async (delta: number) => {
+    recordBreadcrumb('map3d.camera.zoom');
     stopFollowing?.();
     let baseZoom = currentZoomRef.current;
     try {
@@ -522,6 +552,7 @@ export function Map3DView({
   // Matches Web `window.__kuroMap3D.resetView` (map.js:4590): ease back to default bearing & pitch.
   const handleReset3DView = useCallback(() => {
     try {
+      recordBreadcrumb('map3d.camera.setstop');
       void cameraRef.current?.setStop({
         bearing: MAP_3D_DEFAULT_BEARING,
         pitch: MAP_3D_DEFAULT_PITCH,
@@ -574,7 +605,7 @@ export function Map3DView({
           beforeId={OPENFREEMAP_FIRST_SYMBOL_LAYER_ID}
           filter={['all', ['has', 'render_height']]}
           paint={{
-            'fill-extrusion-color': MAP_3D_BUILDINGS_COLOR,
+            'fill-extrusion-color': gradeColor(MAP_3D_BUILDINGS_COLOR, timeBlend),
             'fill-extrusion-height': ['to-number', ['get', 'render_height'], 0],
             'fill-extrusion-base': ['to-number', ['get', 'render_min_height'], 0],
             'fill-extrusion-opacity': MAP_3D_BUILDINGS_OPACITY,
@@ -583,6 +614,7 @@ export function Map3DView({
 
         {/* [fog] */}
         <MainMapFog
+          belowLayerId={fogBelowLayerId}
           cells={fogCells}
           bounds={fogBounds}
           fallbackCenter={initialCenter}
@@ -590,7 +622,7 @@ export function Map3DView({
         />
 
         {/* [brightness] */}
-        <MainMapBrightness suffix="-3d" />
+        <MainMapBrightness suffix="-3d" coords={userLocation} strength={customStyle ? 'reduced' : 'full'} />
 
         {/* [range] 50m Check-in Range Circle around User Location (matches map.js:4156-4197) */}
         <GeoJSONSource id="user-range-3d-source" data={userRangeCircleGeoJson}>
@@ -729,6 +761,8 @@ export function Map3DView({
             userLocation={userLocation}
             movementCourseDeg={userCourseDeg}
             initialZoom={clampedInitialZoom}
+            // eslint-disable-next-line react-hooks/refs -- upstream develop code; intentional (see V272_README.md)
+            initialCameraBearingDeg={currentBearingRef.current}
             mode="3d"
           />
         ) : null}
@@ -778,8 +812,12 @@ export function Map3DView({
         {/* [footprints] */}
         {footprintOverlay ? (
           <FootprintOverlay
+            coords={userLocation}
             markerRef={playbackRef}
-            initialZoom={clampedInitialZoom}
+            // eslint-disable-next-line react-hooks/refs -- upstream develop code; intentional (see V272_README.md)
+            initialZoom={currentZoomRef.current}
+            // eslint-disable-next-line react-hooks/refs -- upstream develop code; intentional (see V272_README.md)
+            initialCameraBearingDeg={currentBearingRef.current}
             variant="3d"
             {...footprintOverlay}
           />

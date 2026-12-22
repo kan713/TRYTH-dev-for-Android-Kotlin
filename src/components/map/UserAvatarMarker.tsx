@@ -31,6 +31,7 @@ import { useAvatarState } from '@/hooks/use-avatar';
 import { useAvatarMotion } from '@/hooks/use-avatar-motion';
 import {
   avatarScaleForZoom,
+  normalizeHeadingDeg,
   collectUniqueAvatarLayerUris,
   resolveDirectionLayerUris,
 } from '@/lib/avatar-marker';
@@ -118,6 +119,7 @@ const MarkerLayerImage = memo(function MarkerLayerImage({
 export interface UserAvatarMarkerHandle {
   /** Updates zoom-linked avatar scaling on the Reanimated UI thread without re-rendering the map. */
   setZoom: (zoom: number) => void;
+  setCameraBearing: (bearingDeg: number) => void;
 }
 
 export interface UserAvatarMarkerProps {
@@ -129,6 +131,7 @@ export interface UserAvatarMarkerProps {
   movementCourseDeg?: number | null;
   /** Map zoom level at the moment the marker mounts (subsequent changes arrive via `ref.setZoom`). */
   initialZoom: number;
+  initialCameraBearingDeg?: number;
   mode: MapRenderMode;
 }
 
@@ -142,7 +145,7 @@ export interface UserAvatarMarkerProps {
  * - Soft concentric elliptical ground shadow under feet (`38x11`)
  * - Zoom-linked scaling (`0.55`–`1.16`) animated smoothly on the Reanimated UI thread
  * - Grounding perspective tilt (`perspective(480) rotateX(14deg)` around `50% 94.4%`) in 2D and pitched 3D
- * - 4-direction facing from device compass / movement course with 10° hysteresis & 450ms walk bobbing on Reanimated UI thread
+ * - 4-direction facing relative to camera bearing from compass / movement course with 10° hysteresis & 450ms walk bobbing on Reanimated UI thread
  * - Graceful fallback to the simple blue-dot marker when avatar state is loading, guest, errored, or base image fails
  */
 export const UserAvatarMarker = memo(function UserAvatarMarker({
@@ -151,6 +154,7 @@ export const UserAvatarMarker = memo(function UserAvatarMarker({
   userLocation,
   movementCourseDeg = null,
   initialZoom,
+  initialCameraBearingDeg = 0,
   mode,
 }: UserAvatarMarkerProps) {
   const authStatus = useAuthStore((state) => state.status);
@@ -162,26 +166,6 @@ export const UserAvatarMarker = memo(function UserAvatarMarker({
   const initialScale = avatarScaleForZoom(initialZoom);
   const zoomScaleSV = useSharedValue<number>(initialScale);
   const lastZoomScaleRef = useRef<number>(initialScale);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      setZoom: (zoom: number) => {
-        const nextScale = avatarScaleForZoom(zoom);
-        if (lastZoomScaleRef.current === nextScale) {
-          return;
-        }
-        lastZoomScaleRef.current = nextScale;
-        zoomScaleSV.set(
-          withTiming(nextScale, {
-            duration: AVATAR_ZOOM_TRANSITION_MS,
-            easing: Easing.inOut(Easing.ease),
-          })
-        );
-      },
-    }),
-    [zoomScaleSV]
-  );
 
   useFocusEffect(
     useCallback(() => {
@@ -212,11 +196,40 @@ export const UserAvatarMarker = memo(function UserAvatarMarker({
     }
   }, [prefetchSignature]);
 
-  const { direction, isWalking } = useAvatarMotion({
+  const cameraBearingRef = useRef<number>(normalizeHeadingDeg(initialCameraBearingDeg));
+  const { direction, isWalking, notifyCameraBearingChanged } = useAvatarMotion({
+    cameraBearingDegRef: cameraBearingRef,
     userLocation,
     movementCourseDeg,
     active: isScreenFocused && hasValidAvatarState,
   });
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      setCameraBearing: (bearingDeg: number) => {
+        if (!Number.isFinite(bearingDeg)) return;
+        const normalized = normalizeHeadingDeg(bearingDeg);
+        if (normalized === cameraBearingRef.current) return;
+        cameraBearingRef.current = normalized;
+        notifyCameraBearingChanged();
+      },
+      setZoom: (zoom: number) => {
+        const nextScale = avatarScaleForZoom(zoom);
+        if (lastZoomScaleRef.current === nextScale) {
+          return;
+        }
+        lastZoomScaleRef.current = nextScale;
+        zoomScaleSV.set(
+          withTiming(nextScale, {
+            duration: AVATAR_ZOOM_TRANSITION_MS,
+            easing: Easing.inOut(Easing.ease),
+          })
+        );
+      },
+    }),
+    [notifyCameraBearingChanged, zoomScaleSV]
+  );
 
   const directionLayers = useMemo(() => {
     if (!hasValidAvatarState || !avatarState) {

@@ -1,6 +1,7 @@
 import { useFootprintPlayback } from './useFootprintPlayback';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { processTrackPoints } from '@/lib/footprint-track';
 import {
   getPointsForRange,
   getVisitedCells,
@@ -14,6 +15,7 @@ import {
   buildVisitedSpotItems,
   filterVisitedSpotItemsByPeriod,
   resolvePeriodRange,
+  segments,
   type FootprintPeriod,
   type VisitedSpotItem,
 } from './footprintOverlayModel';
@@ -71,7 +73,13 @@ export function useFootprintOverlay(spots: readonly MapSpot[], clearSpot: () => 
     const { startTsMs, endTsMs } = resolvePeriodRange(period, now);
     void getPointsForRange(startTsMs, endTsMs).then((points) => {
       if (!active) return;
-      setResult({ points, period, now });
+      const processed: FootprintPoint[] = [];
+      for (const { start, end } of segments(points)) {
+        for (const point of processTrackPoints(points.slice(start, end))) {
+          processed.push(point);
+        }
+      }
+      setResult({ points: processed, period, now });
     });
     return () => { active = false; };
   }, [footprintsVisible, period, refresh]);

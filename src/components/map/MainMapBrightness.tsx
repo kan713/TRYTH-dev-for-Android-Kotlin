@@ -1,17 +1,25 @@
 import { GeoJSONSource, Layer } from '@maplibre/maplibre-react-native';
 import { useEffect, useState } from 'react';
-import { brightnessAt } from './brightnessModel';
+import { timeBlendAt, tintForBlend } from './brightnessModel';
 import { buildFogGeoJson } from './fogGeometry';
 
 // No visited cells leaves a single world polygon without holes.
 const WORLD = buildFogGeoJson([], null, [0, 0]);
 
-export function MainMapBrightness({ suffix = '' }: { suffix?: '' | '-3d' }) {
-  const [tint, setTint] = useState(() => brightnessAt(new Date()));
+interface Props {
+  suffix?: '' | '-3d';
+  coords?: { lat: number; lng: number } | null;
+  strength?: 'full' | 'reduced';
+}
+
+export function MainMapBrightness({ suffix = '', coords = null, strength = 'full' }: Props) {
+  const [tint, setTint] = useState(() => tintForBlend(timeBlendAt(new Date(), coords), strength));
   useEffect(() => {
-    const timer = setInterval(() => setTint(brightnessAt(new Date())), 60_000);
+    const refresh = () => setTint(tintForBlend(timeBlendAt(new Date(), coords), strength));
+    refresh();
+    const timer = setInterval(refresh, 60_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [coords, strength]);
 
   // Keep the layer in stack order even when fully transparent.
   return (

@@ -94,7 +94,16 @@ export interface SaveQuizRewardItem {
   quantity: number;
 }
 
+export interface SaveQuizBonusEntry {
+  code: string;
+  ref: string | number;
+  coins: number;
+  xp: number;
+  items: SaveQuizRewardItem[];
+}
+
 export interface SaveQuizRewards {
+  bonuses?: SaveQuizBonusEntry[];
   coins: number;
   /** Included in coins. */
   first_clear_bonus_coins?: number;
