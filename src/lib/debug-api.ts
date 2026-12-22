@@ -7,10 +7,12 @@ export const DEBUG_TOGGLE_API_PATH = '/api/debug/toggle.php';
 export const DEBUG_LOCATION_API_PATH = '/api/debug/location.php';
 export const DEBUG_GRANT_API_PATH = '/api/debug/grant.php';
 export const DEBUG_RESET_API_PATH = '/api/debug/reset.php';
+export const DEBUG_NICKNAME_API_PATH = '/api/debug/nickname.php';
 
 export const DEBUG_PLAY_DATA_RESET_CONFIRM = 'RESET';
 
 export interface DebugUserInfo {
+  providers: string[];
   id: number;
   email: string;
   nickname: string | null;
@@ -200,6 +202,9 @@ export async function fetchDebugState(signal?: AbortSignal): Promise<DebugStateR
     throw new Error('Invalid debug state response.');
   }
 
+  if (response.registered && !Array.isArray(response.user.providers)) {
+    response.user.providers = [];
+  }
   return response;
 }
 
@@ -267,6 +272,19 @@ export async function debugToggle(on: boolean): Promise<DebugToggleResponse> {
     status: 'ok',
     on: Boolean(response.on),
   };
+}
+
+export interface DebugChangeNicknameResult {
+  nickname: string;
+}
+
+/** Changes the signed-in user's nickname. */
+export function debugChangeNickname(nickname: string) {
+  return postDebugAction<DebugChangeNicknameResult, DebugChangeNicknameResult>(
+    DEBUG_NICKNAME_API_PATH,
+    { nickname },
+    (data) => ({ nickname: data.nickname })
+  );
 }
 
 async function postDebugAction<TResponseData, TResult>(
@@ -567,5 +585,134 @@ export async function debugResetPlayData(
         deleted,
       };
     }
+  );
+}
+
+export const DEBUG_SPOTS_API_PATH = '/api/debug/spots.php';
+export const DEBUG_SPOT_UPDATE_API_PATH = '/api/debug/spot_update.php';
+
+export type DebugSpotVerdict = 'FAIL' | 'WARN';
+export type DebugSpotFlagStatus = 'unreviewed' | 'adjusted' | 'accepted' | 'recheck';
+
+export interface DebugSpotFlagReason {
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface DebugSpotFlag {
+  verdict: DebugSpotVerdict;
+  reasons: DebugSpotFlagReason[];
+  status: DebugSpotFlagStatus;
+  original_latitude: number;
+  original_longitude: number;
+  note: string | null;
+  reviewed_by: number | null;
+  reviewed_at: string | null;
+}
+
+export interface DebugSpotItem {
+  id: number;
+  name: string;
+  category: string;
+  prefecture: string | null;
+  city: string | null;
+  latitude: number;
+  longitude: number;
+  flag: DebugSpotFlag | null;
+}
+
+export interface DebugSpotsSummary {
+  total_spots: number;
+  flagged: number;
+  by_status: Record<DebugSpotFlagStatus, number>;
+}
+
+export interface DebugSpotsResponse {
+  status: 'ok';
+  summary: DebugSpotsSummary;
+  spots: DebugSpotItem[];
+}
+
+export interface DebugSpotsQuery {
+  verdict?: DebugSpotVerdict;
+  status?: DebugSpotFlagStatus;
+  flaggedOnly?: boolean;
+  q?: string;
+  prefecture?: string;
+}
+
+export interface DebugSpotUpdateInput {
+  spot_id: number;
+  latitude?: number;
+  longitude?: number;
+  status?: DebugSpotFlagStatus;
+  note?: string;
+}
+
+export interface DebugSpotUpdateResult {
+  spot: DebugSpotItem;
+}
+
+function normalizeSpot(spot: DebugSpotItem): DebugSpotItem {
+  const { flag } = spot;
+  return {
+    ...spot,
+    id: Number(spot.id),
+    latitude: Number(spot.latitude),
+    longitude: Number(spot.longitude),
+    flag: flag && {
+      ...flag,
+      original_latitude: Number(flag.original_latitude),
+      original_longitude: Number(flag.original_longitude),
+      reviewed_by: flag.reviewed_by == null ? null : Number(flag.reviewed_by),
+      reasons: Array.isArray(flag.reasons) ? flag.reasons : [],
+    },
+  };
+}
+
+/** Lists spots in server review order with optional filters. */
+export async function fetchDebugSpots(
+  query: DebugSpotsQuery,
+  signal?: AbortSignal
+): Promise<DebugSpotsResponse> {
+  const params = new URLSearchParams();
+  if (query.verdict) params.set('verdict', query.verdict);
+  if (query.status) params.set('status', query.status);
+  if (query.flaggedOnly) params.set('flagged', '1');
+  if (query.q) params.set('q', query.q);
+  if (query.prefecture) params.set('prefecture', query.prefecture);
+  const search = params.toString();
+  const response = await apiFetch<DebugSpotsResponse>(
+    DEBUG_SPOTS_API_PATH + (search ? '?' + search : ''),
+    { method: 'GET', signal }
+  );
+  if (response?.status !== 'ok' || !response.summary?.by_status || !Array.isArray(response.spots)) {
+    throw new Error('Invalid debug spots response.');
+  }
+  const { total_spots, flagged, by_status } = response.summary;
+  return {
+    status: 'ok',
+    summary: {
+      total_spots: Number(total_spots),
+      flagged: Number(flagged),
+      by_status: {
+        unreviewed: Number(by_status.unreviewed),
+        adjusted: Number(by_status.adjusted),
+        accepted: Number(by_status.accepted),
+        recheck: Number(by_status.recheck),
+      },
+    },
+    spots: response.spots.map(normalizeSpot),
+  };
+}
+
+/** Updates only the supplied spot fields, preserving empty notes for clearing. */
+export async function debugUpdateSpot(
+  input: DebugSpotUpdateInput
+): Promise<DebugActionOutcome<DebugSpotUpdateResult>> {
+  return postDebugAction<DebugSpotUpdateResult, DebugSpotUpdateResult>(
+    DEBUG_SPOT_UPDATE_API_PATH,
+    Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)),
+    ({ spot }) => ({ spot: normalizeSpot(spot) })
   );
 }

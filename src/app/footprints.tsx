@@ -1,3 +1,4 @@
+import { useTrackLineColor } from '@/components/map/FootprintOverlay';
 import {
   Camera,
   type CameraRef,
@@ -73,8 +74,11 @@ const TRAJECTORY_FIT_MAX_ZOOM = 17;
 const SINGLE_POINT_ZOOM = 16;
 
 const FOG_FILL_COLOR = '#808080';
-const FOG_FILL_OPACITY = 0.5;
+const FOG_FILL_OPACITY = 0.35;
+const FOG_FEATHER_MID_OPACITY = 0.2;
+const FOG_FEATHER_NEAR_OPACITY = 0.08;
 const FOG_MAX_HOLES = 20000;
+const FOG_MAX_FEATURES = 60000;
 const FOG_VIEWPORT_MARGIN_RATIO = 0.5;
 const FOG_VIEWPORT_DEBOUNCE_MS = 300;
 const FOG_MIN_LAT = -85;
@@ -239,29 +243,67 @@ function buildFogGeoJson(
     }
   }
 
+  const selected = [...selectedTrajectory, ...selectedVisited];
   const coordinates: GeoJSON.Position[][] = [WORLD_FOG_OUTER_RING];
-  for (const item of selectedTrajectory) {
-    const ring = cellBoundsToHoleRing(item.bounds);
-    if (ring) coordinates.push(ring);
-  }
-  for (const item of selectedVisited) {
-    const ring = cellBoundsToHoleRing(item.bounds);
-    if (ring) coordinates.push(ring);
+  const result: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: { zone: 'far' },
+      geometry: { type: 'Polygon', coordinates },
+    }],
+  };
+  const first = selected[0]?.bounds;
+  if (!first) return result;
+
+  const spanLng = first.maxLng - first.minLng;
+  const spanLat = first.maxLat - first.minLat;
+  const key = (rect: GeohashBounds) => {
+    const lng = (rect.minLng + rect.maxLng) / 2;
+    const lat = (rect.minLat + rect.maxLat) / 2;
+    return `${Math.round(lng / spanLng)}:${Math.round(lat / spanLat)}`;
+  };
+
+  type RectMap = Map<string, GeohashBounds>;
+  const s0: RectMap = new Map();
+  for (const { bounds } of selected) s0.set(key(bounds), bounds);
+
+  function dilate(input: RectMap): RectMap | null {
+    const output = new Map(input);
+    for (const rect of input.values()) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          if (!dx && !dy) continue;
+          const neighbor = {
+            minLng: rect.minLng + dx * spanLng,
+            maxLng: rect.maxLng + dx * spanLng,
+            minLat: rect.minLat + dy * spanLat,
+            maxLat: rect.maxLat + dy * spanLat,
+          };
+          output.set(key(neighbor), neighbor);
+          // Holes plus all bands. The count can only grow during dilation.
+          if (output.size + (output.size - s0.size) > FOG_MAX_FEATURES) return null;
+        }
+      }
+    }
+    return output;
   }
 
-  return {
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        properties: {},
-        geometry: {
-          type: 'Polygon',
-          coordinates,
-        },
-      },
-    ],
-  };
+  const s1 = dilate(s0);
+  const s2 = s1 && dilate(s1);
+  const outer = s2 ?? s1 ?? s0;
+  for (const [id, rect] of outer) {
+    const ring = cellBoundsToHoleRing(rect);
+    if (!ring) continue;
+    coordinates.push(ring);
+    if (s0.has(id)) continue;
+    result.features.push({
+      type: 'Feature',
+      properties: { zone: s1?.has(id) ? 'near' : 'mid' },
+      geometry: { type: 'Polygon', coordinates: [ring.slice().reverse()] },
+    });
+  }
+  return result;
 }
 
 const JA_WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'] as const;
@@ -397,6 +439,7 @@ export default function FootprintsMapScreen() {
   const [isLoadingDay, setIsLoadingDay] = useState<boolean>(true);
   const [isMapReady, setIsMapReady] = useState<boolean>(false);
   const [userLocation, setUserLocation] = useState<Coordinates | null>(null);
+  const trackColor = useTrackLineColor(userLocation);
   const [selectedSpotId, setSelectedSpotId] = useState<number | null>(null);
   const [viewportBounds, setViewportBounds] = useState<LngLatBounds | null>(null);
 
@@ -836,9 +879,31 @@ export default function FootprintsMapScreen() {
           <Layer
             id="footprint-fog-fill"
             type="fill"
+            filter={['==', ['get', 'zone'], 'far']}
             paint={{
               'fill-color': FOG_FILL_COLOR,
               'fill-opacity': FOG_FILL_OPACITY,
+              'fill-antialias': false,
+            }}
+          />
+          <Layer
+            id="footprint-fog-fill-mid"
+            type="fill"
+            filter={['==', ['get', 'zone'], 'mid']}
+            paint={{
+              'fill-color': FOG_FILL_COLOR,
+              'fill-opacity': FOG_FEATHER_MID_OPACITY,
+              'fill-antialias': false,
+            }}
+          />
+          <Layer
+            id="footprint-fog-fill-near"
+            type="fill"
+            filter={['==', ['get', 'zone'], 'near']}
+            paint={{
+              'fill-color': FOG_FILL_COLOR,
+              'fill-opacity': FOG_FEATHER_NEAR_OPACITY,
+              'fill-antialias': false,
             }}
           />
         </GeoJSONSource>
@@ -853,7 +918,7 @@ export default function FootprintsMapScreen() {
               'line-join': 'round',
             }}
             paint={{
-              'line-color': BRAND_GREEN,
+              'line-color': trackColor,
               'line-width': 4,
               'line-opacity': 0.92,
             }}
@@ -867,7 +932,7 @@ export default function FootprintsMapScreen() {
             type="circle"
             paint={{
               'circle-radius': 7,
-              'circle-color': BRAND_GREEN,
+              'circle-color': trackColor,
               'circle-stroke-width': 2.5,
               'circle-stroke-color': '#FFFFFF',
             }}

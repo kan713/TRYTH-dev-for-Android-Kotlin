@@ -7,6 +7,7 @@ import type {
   AchievementsData,
   AchievementTierItem,
   DeleteAccountApiResponse,
+  ProfileBonus,
   ProfileSummaryApiResponse,
   ProfileSummaryData,
   SpotAdminCheckApiResponse,
@@ -162,6 +163,29 @@ export async function fetchCurrentUser(signal?: AbortSignal): Promise<CurrentUse
   };
 }
 
+function normalizeBonus(bonus?: ProfileBonus | null): ProfileBonus | null {
+  if (
+    !bonus ||
+    !Number.isFinite(bonus.today_clears) ||
+    !Array.isArray(bonus.daily_stages) ||
+    !bonus.daily_stages.every(Number.isFinite) ||
+    (bonus.next_daily_stage !== null && !Number.isFinite(bonus.next_daily_stage)) ||
+    !Number.isFinite(bonus.to_next_daily_stage) ||
+    !Number.isFinite(bonus.streak_days) ||
+    (bonus.next_streak_milestone !== null && !Number.isFinite(bonus.next_streak_milestone)) ||
+    !Array.isArray(bonus.conquests) ||
+    !bonus.conquests.every(
+      (entry) =>
+        typeof entry?.type === 'string' &&
+        typeof entry.name === 'string' &&
+        (entry.achieved_at === null || typeof entry.achieved_at === 'string')
+    )
+  ) {
+    return null;
+  }
+  return bonus;
+}
+
 /**
  * Fetches the signed-in user's XP, level, next-level thresholds, and coin balance via
  * `GET /api/profile_summary.php`.
@@ -176,6 +200,7 @@ export async function fetchProfileSummary(signal?: AbortSignal): Promise<Profile
   if (response.status === 'guest' || ('logged_in' in response && !response.logged_in)) {
     return {
       loggedIn: false,
+      bonus: null,
       xpTotal: 0,
       level: 1,
       levelXpBase: 0,
@@ -221,6 +246,7 @@ export async function fetchProfileSummary(signal?: AbortSignal): Promise<Profile
 
   return {
     loggedIn: true,
+    bonus: normalizeBonus(response.bonus),
     xpTotal,
     level,
     levelXpBase,
@@ -286,6 +312,17 @@ export async function fetchAchievements(signal?: AbortSignal): Promise<Achieveme
 
   return {
     clearedSpots,
+    conquests: Array.isArray(response.conquests)
+      ? response.conquests.filter(
+          (entry) =>
+            typeof entry?.type === 'string' &&
+            typeof entry.name === 'string' &&
+            typeof entry.achieved === 'boolean' &&
+            Number.isFinite(entry.total_spots) &&
+            Number.isFinite(entry.cleared_spots) &&
+            (entry.achieved_at === null || typeof entry.achieved_at === 'string')
+        )
+      : [],
     tiers,
     nextTier,
   };

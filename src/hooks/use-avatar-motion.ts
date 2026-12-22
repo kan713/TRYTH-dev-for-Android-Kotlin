@@ -6,7 +6,7 @@ import { AVATAR_WALK_DISTANCE_M, AVATAR_WALK_STOP_DELAY_MS } from '@/constants/m
 import {
   calculateBearingDeg,
   createHeadingSmootherState,
-  resolveAvatarSector,
+  resolveScreenAvatarSector,
   stepHeadingSmoother,
   type HeadingSmootherState,
 } from '@/lib/avatar-marker';
@@ -20,11 +20,13 @@ export interface UseAvatarMotionOptions {
   movementCourseDeg: number | null;
   /** Pause compass subscription when the map screen is unfocused or marker is in fallback mode. */
   active: boolean;
+  cameraBearingDegRef: { current: number };
 }
 
 export interface UseAvatarMotionResult {
   direction: AvatarDirection;
   isWalking: boolean;
+  notifyCameraBearingChanged: () => void;
 }
 
 function extractCompassHeadingDeg(heading: Location.LocationHeadingObject): number | null {
@@ -44,7 +46,7 @@ function extractCompassHeadingDeg(heading: Location.LocationHeadingObject): numb
  *   unit-vector EMA 0.75/0.25 + 2° deadband, lines 2141-2176)
  * - Movement course fallback (`location.coords.heading` or bearing between GPS fixes ≥ 3m) when
  *   compass hardware is unavailable; defaults to `'front'` when neither is available
- * - Sector quantization (`back`/`right`/`front`/`left`) with 10° hysteresis (lines 1787-1793, 2023-2038)
+ * - Camera-bearing compensation before sector quantization (`back`/`right`/`front`/`left`) with 10° hysteresis (lines 1787-1793, 2023-2038)
  * - Walk trigger when moved ≥ 3m, cleared after 2.5s without further ≥ 3m movement (lines 2009-2021, 2355-2360)
  *
  * High-frequency heading smoothing runs entirely in refs so React only re-renders the avatar marker
@@ -54,17 +56,33 @@ export function useAvatarMotion({
   userLocation,
   movementCourseDeg,
   active,
+  cameraBearingDegRef,
 }: UseAvatarMotionOptions): UseAvatarMotionResult {
-  const [direction, setDirection] = useState<AvatarDirection>('front');
+  // eslint-disable-next-line react-hooks/refs -- upstream develop code; intentional (see V272_README.md)
+  const [direction, setDirection] = useState<AvatarDirection>(() =>
+    resolveScreenAvatarSector(180, cameraBearingDegRef.current, null)
+  );
   const [isWalking, setIsWalking] = useState<boolean>(false);
   const [isAppActive, setIsAppActive] = useState<boolean>(() => AppState.currentState === 'active');
 
   const smootherRef = useRef<HeadingSmootherState>(createHeadingSmootherState());
-  const currentSectorRef = useRef<AvatarDirection>('front');
-  const hasHeadingSectorRef = useRef<boolean>(false);
+  const currentSectorRef = useRef<AvatarDirection>(direction);
+  const lastSmoothedHeadingRef = useRef<number | null>(null);
   const hasCompassHeadingRef = useRef<boolean>(false);
   const prevLocationRef = useRef<Coordinates | null>(null);
   const walkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const applySector = useCallback((heading: number) => {
+    const nextSector = resolveScreenAvatarSector(
+      heading,
+      cameraBearingDegRef.current,
+      lastSmoothedHeadingRef.current === null ? null : currentSectorRef.current
+    );
+    if (nextSector !== currentSectorRef.current) {
+      currentSectorRef.current = nextSector;
+      setDirection(nextSector);
+    }
+  }, [cameraBearingDegRef]);
 
   const applyRawHeading = useCallback((rawHeadingDeg: number) => {
     const smoothed = stepHeadingSmoother(smootherRef.current, rawHeadingDeg);
@@ -72,17 +90,13 @@ export function useAvatarMotion({
       return;
     }
 
-    const nextSector = resolveAvatarSector(
-      smoothed,
-      hasHeadingSectorRef.current ? currentSectorRef.current : null
-    );
-    hasHeadingSectorRef.current = true;
+    applySector(smoothed);
+    lastSmoothedHeadingRef.current = smoothed;
+  }, [applySector]);
 
-    if (nextSector !== currentSectorRef.current) {
-      currentSectorRef.current = nextSector;
-      setDirection(nextSector);
-    }
-  }, []);
+  const notifyCameraBearingChanged = useCallback(() => {
+    applySector(lastSmoothedHeadingRef.current ?? 180);
+  }, [applySector]);
 
   const triggerWalking = useCallback(() => {
     setIsWalking((prev) => (prev ? prev : true));
@@ -200,5 +214,6 @@ export function useAvatarMotion({
   return {
     direction,
     isWalking,
+    notifyCameraBearingChanged,
   };
 }

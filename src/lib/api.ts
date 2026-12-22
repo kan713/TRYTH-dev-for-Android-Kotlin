@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 import { LANGUAGE_STORAGE_KEY } from '@/i18n/types';
+import { recordApiError } from '@/lib/api-error-log';
 import { getCachedSessionToken } from '@/lib/session';
 import { getCurrentLanguage } from '@/stores/language-store';
 
@@ -168,6 +169,10 @@ export async function apiFetchRaw<T = unknown>(
     }
   }
 
+  function logError(kind: ApiErrorKind, status: number | null, message: string) {
+    recordApiError({ at: Date.now(), method: options.method ?? 'GET', path, status, kind, message });
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
@@ -182,11 +187,13 @@ export async function apiFetchRaw<T = unknown>(
     if (options.signal?.aborted || isAbortError(error)) {
       throw new ApiError('Request was aborted.', { kind: 'aborted', cause: error });
     }
+    logError('network', null, 'Network request failed.');
     throw new ApiError('Network request failed.', { kind: 'network', cause: error });
   }
 
   const rawText = await response.text();
   if (rawText.trim().length === 0) {
+    if (!response.ok) logError('http', response.status, `HTTP ${response.status}`);
     return {
       status: response.status,
       ok: response.ok,
@@ -200,6 +207,7 @@ export async function apiFetchRaw<T = unknown>(
     parsed = JSON.parse(rawText) as T;
   } catch (error) {
     if (!response.ok) {
+      logError('http', response.status, `HTTP ${response.status}`);
       throw new ApiError(`HTTP ${response.status}`, {
         kind: 'http',
         status: response.status,
@@ -207,12 +215,17 @@ export async function apiFetchRaw<T = unknown>(
         cause: error,
       });
     }
+    logError('parse', response.status, 'Failed to parse JSON response.');
     throw new ApiError('Failed to parse JSON response.', {
       kind: 'parse',
       status: response.status,
       body: rawText,
       cause: error,
     });
+  }
+
+  if (!response.ok) {
+    logError('http', response.status, extractServerMessage(parsed) ?? `HTTP ${response.status}`);
   }
 
   return {
@@ -241,6 +254,14 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   }
 
   if (result.data === null) {
+    recordApiError({
+      at: Date.now(),
+      method: options.method ?? 'GET',
+      path,
+      status: result.status,
+      kind: 'parse',
+      message: 'Empty JSON response.',
+    });
     throw new ApiError('Empty JSON response.', {
       kind: 'parse',
       status: result.status,

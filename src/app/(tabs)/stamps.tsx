@@ -27,6 +27,7 @@ import { BadgeDetailModal } from '@/components/stamps/BadgeDetailModal';
 import { StampCard } from '@/components/stamps/StampCard';
 import { StampsSectionSwitcher } from '@/components/stamps/StampsSectionSwitcher';
 import { Colors, MaxContentWidth } from '@/constants/theme';
+import { useAchievements } from '@/hooks/use-mypage';
 import { useStamps } from '@/hooks/use-stamps';
 import { useI18n, type TranslationKey } from '@/i18n';
 import {
@@ -95,6 +96,18 @@ export default function StampsScreen() {
   const { width: windowWidth } = useWindowDimensions();
   const navigation = useNavigation();
   const { t, localizeRegion, localizeTerm } = useI18n();
+  const { data: achievements, isError: achievementsError } = useAchievements(true);
+  const conqueredPrefectures = useMemo(() => {
+    const names = new Set<string>();
+    if (!achievementsError && Array.isArray(achievements?.conquests)) {
+      for (const entry of achievements.conquests) {
+        if ((entry?.type === 'prefecture' || entry?.type === 'pref') && entry.achieved === true) {
+          names.add(entry.name);
+        }
+      }
+    }
+    return names;
+  }, [achievements, achievementsError]);
   const { section } = useLocalSearchParams<{ section?: string }>();
 
   const [sectionOverride, setSectionOverride] = useState<{
@@ -785,12 +798,13 @@ export default function StampsScreen() {
           return (
             <View style={styles.prefectureGridRow}>
               {item.prefectures.map((pref) => {
+                const conquered = conqueredPrefectures.has(pref.prefecture);
                 const barColor = pref.isCompleted ? '#FBBF24' : '#10B981';
                 return (
                   <Pressable
                     key={pref.prefecture}
                     accessibilityRole="button"
-                    accessibilityLabel={`${pref.prefecture} ${pref.collected} / ${pref.total}`}
+                    accessibilityLabel={`${pref.prefecture}${conquered ? ' ' + t('stamps.conquest') : ''} ${pref.collected} / ${pref.total}`}
                     onPress={() => handleOpenPrefecture(pref.prefecture)}
                     style={({ pressed }) => [
                       styles.prefCard,
@@ -807,7 +821,7 @@ export default function StampsScreen() {
                     ]}
                   >
                     <View style={styles.prefCardTop}>
-                      <View style={styles.prefCardNameWrap}>
+                      <View style={[styles.prefCardNameWrap, conquered && { flexWrap: 'wrap' }]}>
                         <Text
                           style={[
                             styles.prefCardName,
@@ -816,6 +830,9 @@ export default function StampsScreen() {
                         >
                           {pref.prefecture}
                         </Text>
+                        {conquered ? (
+                          <Text style={styles.conquestBadge}>{t('stamps.conquest')}</Text>
+                        ) : null}
                         {pref.isCompleted ? (
                           <View
                             style={[
@@ -1291,6 +1308,7 @@ export default function StampsScreen() {
       isDark,
       localizeRegion,
       localizeTerm,
+      conqueredPrefectures,
       prefColumns,
       refetchAll,
       t,
@@ -1712,6 +1730,15 @@ const styles = StyleSheet.create({
   },
   prefCardName: {
     fontSize: 15.5,
+    fontWeight: '700',
+  },
+  conquestBadge: {
+    backgroundColor: '#FEF3C7',
+    color: '#92400E',
+    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    fontSize: 11,
     fontWeight: '700',
   },
   prefCompletePill: {

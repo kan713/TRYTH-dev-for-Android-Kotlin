@@ -1,5 +1,8 @@
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
+  ScrollView,
   Pressable,
   StyleSheet,
   Text,
@@ -9,7 +12,8 @@ import {
 
 import { BadgeAcquireAnimation } from '@/components/quiz/BadgeAcquireAnimation';
 import { Colors, Spacing } from '@/constants/theme';
-import { useI18n } from '@/i18n';
+import { fetchProfileSummary, xpForLevel } from '@/lib/mypage-api';
+import { useI18n, type TranslationKey } from '@/i18n';
 import { classifyQuizSaveFailure } from '@/lib/quiz-api';
 import type {
   QuizAnswerRecord,
@@ -18,6 +22,92 @@ import type {
   QuizQuestion,
   SaveQuizResultResponse,
 } from '@/types/quiz';
+
+const outfitKeys = new Map<string, TranslationKey>([
+  ['lv3_explorer', 'quiz.rewards.lv3_explorer'],
+  ['lv5_sailor', 'quiz.rewards.lv5_sailor'],
+  ['lv8_shrine', 'quiz.rewards.lv8_shrine'],
+  ['lv12_castle', 'quiz.rewards.lv12_castle'],
+  ['lv16_master', 'quiz.rewards.lv16_master'],
+  ['badge10', 'quiz.rewards.badge10'],
+  ['badge30', 'quiz.rewards.badge30'],
+  ['badge80', 'quiz.rewards.badge80'],
+]);
+const itemKeys = new Map<string, TranslationKey>([
+  ['range_ticket', 'quiz.rewards.range_ticket'],
+  ['hint_ticket', 'quiz.rewards.hint_ticket'],
+  ['xp_boost', 'quiz.rewards.xp_boost'],
+  ['peek_ticket', 'quiz.rewards.peek_ticket'],
+]);
+
+function RewardProgress({ level, total }: { level: number; total: number }) {
+  const { t } = useI18n();
+  const dark = useColorScheme() === 'dark';
+  const [maxLevel, setMaxLevel] = useState<number | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchProfileSummary(controller.signal)
+      .then((profile) => {
+        if (!controller.signal.aborted && profile.loggedIn && profile.level === level) {
+          setMaxLevel(profile.nextLevelXp === null ? level : null);
+        }
+      })
+      .catch(() => {}); // Keep the curve estimate if the profile is unavailable.
+    return () => controller.abort();
+  }, [level]);
+
+  const base = xpForLevel(level);
+  const next = base + 100 * level;
+  const maxed = total >= next || maxLevel === level;
+  const percent = maxed ? 100 : Math.max(0, (total - base) / level);
+  return (
+    <View>
+      <View style={styles.track}>
+        <View style={[styles.fill, { width: `${percent}%` }]} />
+      </View>
+      <Text style={[styles.caption, { color: dark ? '#ffc47a' : '#b44900' }]}>
+        Lv{level}／{maxed ? t('quiz.rewards.max') : t('quiz.rewards.next', { xp: next - total })}
+      </Text>
+    </View>
+  );
+}
+
+function LevelUpModal({ level, outfits, coins, items }: {
+  level: number;
+  outfits: string[];
+  coins: number;
+  items: string[];
+}) {
+  const { t } = useI18n();
+  const [visible, setVisible] = useState(true);
+  const close = () => setVisible(false);
+  return (
+    <Modal transparent visible={visible} animationType="fade" onRequestClose={close}>
+      <View style={styles.overlay}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} />
+        <View style={styles.dialog}>
+          <ScrollView>
+            <Text accessibilityRole="header" style={styles.title}>
+              {t('quiz.rewards.levelUp', { level })}
+            </Text>
+            {outfits.length > 0 && (
+              <Text style={styles.outfitHeading}>{t('quiz.rewards.outfits')}</Text>
+            )}
+            {outfits.map((code) => {
+              const key = outfitKeys.get(code);
+              return <Text key={code} style={styles.loot}>{key ? t(key) : code}</Text>;
+            })}
+            {coins > 0 && <Text style={styles.loot}>{t('quiz.rewardCoins', { coins })}</Text>}
+            {items.map((item, index) => <Text key={index} style={styles.loot}>{item}</Text>)}
+          </ScrollView>
+          <Pressable accessibilityRole="button" onPress={close} style={styles.closeButton}>
+            <Text style={styles.closeLabel}>{t('common.close')}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}
 
 export interface QuizResultViewProps {
   mode: QuizMode;
@@ -187,13 +277,67 @@ export function QuizResultView({
   const firstClearBonus = submitData?.rewards?.first_clear_bonus_coins ?? 0;
   const rewardCoins =
     typeof submitData?.rewards?.coins === 'number' && Number.isFinite(submitData.rewards.coins)
-      ? submitData.rewards.coins
+      ? submitData.rewards.coins - firstClearBonus
       : 0;
   const rewardItems = Array.isArray(submitData?.rewards?.items) ? submitData.rewards.items : [];
   const newlyUnlocked = Array.isArray(submitData?.newly_unlocked)
     ? submitData.newly_unlocked
     : [];
-  const levelUp = Boolean(submitData?.level_up);
+  const outfits = [...new Set([...newlyUnlocked, ...(submitData?.rewards?.avatars ?? [])])];
+  const formatItem = (item: (typeof rewardItems)[number]) => {
+    const key = itemKeys.get(item.code);
+    return `${key ? t(key) : item.name} ×${item.quantity}`;
+  };
+  const itemLabels = rewardItems.map(formatItem);
+  const bonuses = Array.isArray(submitData?.rewards?.bonuses) ? submitData.rewards.bonuses : [];
+  const bonusLines: string[] = [];
+  for (const bonus of bonuses) {
+    if (!bonus) continue;
+    const { code, ref, coins, xp, items } = bonus;
+    let label: string;
+    switch (code) {
+      case 'daily_spots':
+      case 'streak':
+        if (!Number.isFinite(ref)) continue;
+        label = code === 'daily_spots'
+          ? t('quiz.bonusDaily', { count: ref })
+          : t('quiz.bonusStreak', { days: ref });
+        break;
+      case 'pref_conquest':
+      case 'category_conquest':
+        if (typeof ref !== 'string' || !ref.trim()) continue;
+        label = t('quiz.bonusConquest', { name: ref });
+        break;
+      case 'no_hint_clear':
+        label = t('quiz.bonusNoHint');
+        break;
+      case 'first_try_clear':
+        label = t('quiz.bonusFirstTry');
+        break;
+      default:
+        continue;
+    }
+
+    const parts: string[] = [];
+    if (Number.isFinite(coins) && coins > 0) parts.push(t('quiz.rewardCoins', { coins }));
+    if (Number.isFinite(xp) && xp > 0) parts.push(`+${xp} XP`);
+    if (Array.isArray(items)) {
+      for (const item of items) {
+        if (typeof item?.name !== 'string' || !item.name.trim()) continue;
+        if (Number.isFinite(item.quantity) && item.quantity > 0) parts.push(formatItem(item));
+      }
+    }
+    if (parts.length) bonusLines.push(`${label} ${parts.join('／')}`);
+  }
+
+  const clearXp = submitData?.is_cleared ? 50 : 0;
+  const breakdown = xpGained !== null && xpGained > 0 && xpGained === clearXp + correctCount * 30
+    ? [
+        clearXp && `${t('quiz.rewards.clear')} +50`,
+        correctCount && `${t('quiz.rewards.correct')} +30×${correctCount}`,
+      ].filter(Boolean).join('／')
+    : null;
+  const levelUp = submitData?.level_up === true;
   const finalLevel =
     typeof submitData?.level === 'number' && Number.isFinite(submitData.level)
       ? submitData.level
@@ -201,7 +345,7 @@ export function QuizResultView({
 
   const showRewardCard =
     submitData?.status === 'success' &&
-    (xpGained !== null || rewardCoins > 0 || levelUp || rewardItems.length > 0 || newlyUnlocked.length > 0);
+    (xpGained !== null || firstClearBonus > 0 || rewardCoins > 0 || levelUp || rewardItems.length > 0 || newlyUnlocked.length > 0 || bonusLines.length > 0);
 
   return (
     <View style={styles.container}>
@@ -218,8 +362,8 @@ export function QuizResultView({
           style={[
             styles.rewardCard,
             {
-              backgroundColor: isDark ? '#0F291E' : '#F0FDF4',
-              borderColor: isDark ? '#166534' : '#BBF7D0',
+              backgroundColor: isDark ? '#332315' : '#fff6e5',
+              borderColor: isDark ? '#ad6024' : '#ffc47a',
             },
           ]}
         >
@@ -262,11 +406,25 @@ export function QuizResultView({
             ) : null}
           </View>
 
+          {breakdown && <Text style={[styles.rewardDetail, { color: colors.text }]}>{breakdown}</Text>}
+          {finalLevel !== null && finalLevel >= 1 && typeof submitData?.xp_total === 'number' && (
+            <RewardProgress level={finalLevel} total={submitData.xp_total} />
+          )}
+          {levelUp && finalLevel !== null && (
+            <LevelUpModal level={finalLevel} outfits={outfits} coins={rewardCoins} items={itemLabels} />
+          )}
+
           {firstClearBonus > 0 ? (
             <Text style={[styles.rewardNote, { color: colors.textSecondary }]}>
               {t('quiz.firstClearBonus', { coins: firstClearBonus })}
             </Text>
           ) : null}
+
+          {bonusLines.map((line, index) => (
+            <Text key={index} style={[styles.rewardNote, { color: colors.textSecondary }]}>
+              {line}
+            </Text>
+          ))}
 
           {xpGained === 0 && correctCount > 0 ? (
             <Text style={[styles.rewardNote, { color: colors.textSecondary }]}>
@@ -277,7 +435,7 @@ export function QuizResultView({
           {rewardItems.length > 0 ? (
             <Text style={[styles.rewardDetail, { color: colors.text }]}>
               {t('quiz.rewardItemsPrefix', {
-                items: rewardItems.map((item) => `${item.name} ×${item.quantity}`).join('、'),
+                items: itemLabels.join('、'),
               })}
             </Text>
           ) : null}
@@ -438,6 +596,22 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     textAlign: 'center',
   },
+  track: { height: 9, borderRadius: 5, overflow: 'hidden', backgroundColor: '#ffe0b8' },
+  fill: { height: '100%', backgroundColor: '#db6100' },
+  caption: { marginTop: 6, fontWeight: '600' },
+  overlay: {
+    flex: 1, justifyContent: 'center', alignItems: 'center',
+    backgroundColor: 'rgba(20,12,4,0.55)', padding: 20,
+  },
+  dialog: {
+    width: '100%', maxWidth: 420, maxHeight: '80%', padding: 24,
+    backgroundColor: '#fff6e5', borderRadius: 20,
+  },
+  title: { color: '#b44900', fontSize: 22, fontWeight: '800', marginBottom: 12 },
+  outfitHeading: { color: '#713408', fontWeight: '700', marginBottom: 6 },
+  loot: { color: '#492808', fontSize: 16, marginBottom: 4 },
+  closeButton: { marginTop: 16, backgroundColor: '#b44900', borderRadius: 12, padding: 14 },
+  closeLabel: { textAlign: 'center', color: '#fff', fontWeight: '700' },
   rewardCard: {
     borderWidth: 1,
     borderRadius: 12,

@@ -1,6 +1,6 @@
 {
   "name": "app",
-  "version": "2.7.1",
+  "version": "2.7.2",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.2.0",
@@ -36,6 +36,7 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-gesture-handler": "~3.3.0",
+    "react-native-google-mobile-ads": "^17.6.1",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
@@ -45,9 +46,9 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
-    "typescript": "~6.0.3",
     "eslint": "^9.0.0",
-    "eslint-config-expo": "~58.0.4"
+    "eslint-config-expo": "~58.0.4",
+    "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",

@@ -2,13 +2,20 @@ import type { StyleSpecification } from '@maplibre/maplibre-react-native';
 import liberty from '../assets/map-styles/kankore-liberty.json';
 
 export const MAIN_FOG_FILL_COLOR = '#808080';
-export const MAIN_FOG_FILL_OPACITY = 0.5;
+export const MAIN_FOG_FILL_OPACITY = 0.35;
+export const MAIN_FOG_FEATHER_MID_OPACITY = 0.2;
+export const MAIN_FOG_FEATHER_NEAR_OPACITY = 0.08;
+// First transportation layer in bundled kankore-liberty. Insert fog below it via beforeId
+// so roads, buildings and labels stay readable. Only use when the active style contains it.
+export const MAIN_FOG_BELOW_LAYER_ID = 'tunnel_motorway_link_casing';
 
 export const BRIGHTNESS_DAY_COLOR = '#ffffff';
 export const BRIGHTNESS_EVENING_COLOR = '#ff9a3c';
 export const BRIGHTNESS_EVENING_OPACITY = 0.16;
 export const BRIGHTNESS_NIGHT_COLOR = '#0b1026';
 export const BRIGHTNESS_NIGHT_OPACITY = 0.26;
+export const BRIGHTNESS_EVENING_OPACITY_REDUCED = 0.08;
+export const BRIGHTNESS_NIGHT_OPACITY_REDUCED = 0.14;
 
 /**
  * Map configuration and parity constants.
@@ -292,8 +299,12 @@ export const BASE_RASTER_MAP_STYLE: StyleSpecification = {
 };
 
 export type BaseStyleMode = 'raster-osm' | 'vector-custom';
+// OM-3 (2026-12-22): Custom vector is the default for staging and production publishes in 2D and 3D.
+// To roll back all clients to OSM raster, publish with EXPO_PUBLIC_BASE_STYLE_MODE=raster-osm.
+// No app release or DB change is needed.
+// Style load failures still fall back to raster in 2D and plain liberty in 3D.
 export const BASE_STYLE_MODE: BaseStyleMode =
-  process.env.EXPO_PUBLIC_BASE_STYLE_MODE === 'vector-custom' ? 'vector-custom' : 'raster-osm';
+  process.env.EXPO_PUBLIC_BASE_STYLE_MODE === 'raster-osm' ? 'raster-osm' : 'vector-custom';
 export const BUNDLED_CUSTOM_STYLE = liberty as unknown as StyleSpecification;
 export const VECTOR_ATTRIBUTION = '© OpenMapTiles © OpenStreetMap contributors';
 

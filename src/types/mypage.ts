@@ -11,7 +11,24 @@ export interface ProfileSummaryItem {
   quantity: number;
 }
 
+export interface ProfileBonusConquest {
+  type: string;
+  name: string;
+  achieved_at: string | null;
+}
+
+export interface ProfileBonus {
+  today_clears: number;
+  daily_stages: number[];
+  next_daily_stage: number | null;
+  to_next_daily_stage: number;
+  streak_days: number;
+  next_streak_milestone: number | null;
+  conquests: ProfileBonusConquest[];
+}
+
 export interface ProfileSummarySuccessResponse {
+  bonus?: ProfileBonus | null;
   status: 'success';
   logged_in: true;
   xp_total: number;
@@ -42,6 +59,7 @@ export type ProfileSummaryApiResponse =
   | ProfileSummaryErrorResponse;
 
 export interface ProfileSummaryData {
+  bonus: ProfileBonus | null;
   loggedIn: boolean;
   xpTotal: number;
   level: number;
@@ -65,7 +83,14 @@ export interface AchievementNextTier {
   remaining: number;
 }
 
+export interface ConquestEntry extends ProfileBonusConquest {
+  total_spots: number;
+  cleared_spots: number;
+  achieved: boolean;
+}
+
 export interface AchievementsSuccessResponse {
+  conquests?: ConquestEntry[];
   status: 'ok';
   cleared_spots: number;
   tiers: AchievementTierItem[];
@@ -82,6 +107,7 @@ export type AchievementsApiResponse =
   | AchievementsErrorResponse;
 
 export interface AchievementsData {
+  conquests: ConquestEntry[];
   clearedSpots: number;
   tiers: AchievementTierItem[];
   nextTier: AchievementNextTier | null;

@@ -98,6 +98,23 @@ export function resolveAvatarSector(
   return 'left';
 }
 
+/**
+ * Resolves facing relative to the top of the screen. A camera bearing of 0
+ * reproduces the original north-up sector selection exactly.
+ */
+export function resolveScreenAvatarSector(
+  headingDeg: number | null,
+  cameraBearingDeg: number,
+  currentSector: AvatarDirection | null
+): AvatarDirection {
+  if (headingDeg === null || !Number.isFinite(headingDeg)) {
+    return resolveAvatarSector(headingDeg, currentSector);
+  }
+
+  const bearing = Number.isFinite(cameraBearingDeg) ? cameraBearingDeg : 0;
+  return resolveAvatarSector(normalizeHeadingDeg(headingDeg - bearing), currentSector);
+}
+
 export interface HeadingSmootherState {
   vecX: number | null;
   vecY: number | null;

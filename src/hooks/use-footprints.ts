@@ -2,7 +2,6 @@ import * as Location from 'expo-location';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
-import { syncFootprintMatches } from '@/lib/footprint-match';
 import { syncFootprintAggregates } from '@/lib/footprint-sync';
 import {
   deleteAllFootprintData,
@@ -46,13 +45,11 @@ export function useFootprintResume(enabled: boolean): void {
 
     void resumeFootprintRecordingIfEnabled();
     void syncFootprintAggregates();
-    void syncFootprintMatches();
 
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         void resumeFootprintRecordingIfEnabled();
         void syncFootprintAggregates();
-        void syncFootprintMatches();
       }
     });
 

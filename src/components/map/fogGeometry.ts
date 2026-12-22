@@ -2,6 +2,7 @@ import type { LngLatBounds } from '@maplibre/maplibre-react-native';
 import type { GeohashBounds } from '@/lib/footprints';
 
 const FOG_MAX_HOLES = 20000;
+const FOG_MAX_FEATURES = 60000;
 const FOG_VIEWPORT_MARGIN_RATIO = 0.5;
 export const FOG_VIEWPORT_DEBOUNCE_MS = 300;
 const FOG_MIN_LAT = -85;
@@ -130,22 +131,63 @@ export function buildFogGeoJson(
   }
 
   const coordinates: GeoJSON.Position[][] = [WORLD_FOG_OUTER_RING];
-  for (const item of candidates) {
-    const ring = cellBoundsToHoleRing(item.bounds);
-    if (ring) coordinates.push(ring);
+  const result: GeoJSON.FeatureCollection<GeoJSON.Polygon> = {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: { zone: 'far' },
+      geometry: { type: 'Polygon', coordinates },
+    }],
+  };
+  const first = candidates[0]?.bounds;
+  if (!first) return result;
+
+  const spanLng = first.maxLng - first.minLng;
+  const spanLat = first.maxLat - first.minLat;
+  const key = (rect: GeohashBounds) => {
+    const lng = (rect.minLng + rect.maxLng) / 2;
+    const lat = (rect.minLat + rect.maxLat) / 2;
+    return `${Math.round(lng / spanLng)}:${Math.round(lat / spanLat)}`;
+  };
+
+  type RectMap = Map<string, GeohashBounds>;
+  const s0: RectMap = new Map();
+  for (const { bounds } of candidates) s0.set(key(bounds), bounds);
+
+  function dilate(input: RectMap): RectMap | null {
+    const output = new Map(input);
+    for (const rect of input.values()) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          if (!dx && !dy) continue;
+          const neighbor = {
+            minLng: rect.minLng + dx * spanLng,
+            maxLng: rect.maxLng + dx * spanLng,
+            minLat: rect.minLat + dy * spanLat,
+            maxLat: rect.maxLat + dy * spanLat,
+          };
+          output.set(key(neighbor), neighbor);
+          // Holes plus all bands. The count can only grow during dilation.
+          if (output.size + (output.size - s0.size) > FOG_MAX_FEATURES) return null;
+        }
+      }
+    }
+    return output;
   }
 
-  return {
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        properties: {},
-        geometry: {
-          type: 'Polygon',
-          coordinates,
-        },
-      },
-    ],
-  };
+  const s1 = dilate(s0);
+  const s2 = s1 && dilate(s1);
+  const outer = s2 ?? s1 ?? s0;
+  for (const [id, rect] of outer) {
+    const ring = cellBoundsToHoleRing(rect);
+    if (!ring) continue;
+    coordinates.push(ring);
+    if (s0.has(id)) continue;
+    result.features.push({
+      type: 'Feature',
+      properties: { zone: s1?.has(id) ? 'near' : 'mid' },
+      geometry: { type: 'Polygon', coordinates: [ring.slice().reverse()] },
+    });
+  }
+  return result;
 }

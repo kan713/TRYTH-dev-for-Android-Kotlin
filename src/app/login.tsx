@@ -30,6 +30,16 @@ import type { LpReviewEntry, LpUpdateEntry } from '@/types/lp';
 
 const DEFAULT_RATING_BARS = [80, 16, 4, 0, 0] as const;
 
+const PREVIEW_STEP = 220 + 12;
+const PREVIEW_IMAGES = [
+  ['map.png', 'lp.previewMap'],
+  ['quiz.png', 'lp.previewQuiz'],
+  ['badge.png', 'lp.previewBadge'],
+  ['mypage.png', 'lp.previewMypage'],
+  ['abata.png', 'lp.previewAvatar'],
+  ['gacha.png', 'lp.previewGacha'],
+] as const;
+
 function getDisplayHost(): string {
   try {
     return new URL(getApiBaseUrl()).host;
@@ -85,6 +95,10 @@ export default function LoginScreen() {
   const [phase, setPhase] = useState<AuthFlowPhase>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
+  const previewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [previewOffset, setPreviewOffset] = useState(0);
+  const [previewWidth, setPreviewWidth] = useState(0);
+  const [previewContentWidth, setPreviewContentWidth] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -598,7 +612,82 @@ export default function LoginScreen() {
 
           <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-          {/* 3. What's New / Update History (driven by /version.json + /data/lp-updates.json) */}
+          {/* 3. Preview Carousel (matches html/index.html lines 290-336) */}
+          <View style={styles.section}>
+            <Text style={[styles.sectionHeading, { color: palette.text }]}>
+              {t('lp.previewTitle')}
+            </Text>
+            <View style={styles.previewCarousel}>
+              <ScrollView
+                ref={previewRef}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                snapToInterval={PREVIEW_STEP}
+                decelerationRate="fast"
+                contentContainerStyle={styles.previewCarouselContent}
+                onLayout={({ nativeEvent }) => setPreviewWidth(nativeEvent.layout.width)}
+                onContentSizeChange={(width) => setPreviewContentWidth(width)}
+                onScroll={({ nativeEvent }) => setPreviewOffset(nativeEvent.contentOffset.x)}
+                scrollEventThrottle={16}
+              >
+                {PREVIEW_IMAGES.map(([file, label]) => (
+                  <View key={file} style={styles.previewShadow}>
+                    <Image
+                      source={{ uri: `${getApiBaseUrl()}/indexdata/${file}` }}
+                      contentFit="contain"
+                      style={[styles.previewImage, { backgroundColor: palette.surfaceContainer }]}
+                      accessible
+                      accessibilityRole="image"
+                      accessibilityLabel={t(label)}
+                    />
+                  </View>
+                ))}
+              </ScrollView>
+              {(['left', 'right'] as const).map((side) => {
+                const prev = side === 'left';
+                const disabled = prev
+                  ? previewOffset <= 2
+                  : previewOffset >= previewContentWidth - previewWidth - 2;
+                return (
+                  <Pressable
+                    key={side}
+                    accessibilityRole="button"
+                    accessibilityLabel={t(prev ? 'lp.previewPrev' : 'lp.previewNext')}
+                    accessibilityState={{ disabled }}
+                    disabled={disabled}
+                    onPress={() =>
+                      previewRef.current?.scrollTo({
+                        x: previewOffset + (prev ? -PREVIEW_STEP : PREVIEW_STEP),
+                        animated: true,
+                      })
+                    }
+                    style={[
+                      styles.previewNavButton,
+                      {
+                        [side]: 8,
+                        backgroundColor: palette.surface,
+                        borderColor: palette.border,
+                        opacity: disabled ? 0.4 : 1,
+                      },
+                    ]}
+                  >
+                    <SymbolView
+                      name={
+                        prev
+                          ? { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }
+                          : { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }
+                      }
+                      size={16}
+                      tintColor={palette.text}
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+          <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+          {/* 4. What's New / Update History (driven by /version.json + /data/lp-updates.json) */}
           <View style={styles.section}>
             <View style={styles.sectionHeaderRow}>
               <Text style={[styles.sectionHeading, { color: palette.text }]}>
@@ -700,7 +789,7 @@ export default function LoginScreen() {
 
           <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-          {/* 4. Description Section (matches html/index.html lines 372-427) */}
+          {/* 5. Description Section (matches html/index.html lines 372-427) */}
           <View style={styles.section}>
             <Text style={[styles.sectionHeading, { color: palette.text }]}>
               {t('lp.descriptionTitle')}
@@ -781,7 +870,7 @@ export default function LoginScreen() {
             </View>
           </View>
 
-          {/* 5. Ratings and Reviews Section (reproduced as-is per spec §11 decision 6) */}
+          {/* 6. Ratings and Reviews Section (reproduced as-is per spec §11 decision 6) */}
           {isRatingEnabled ? (
             <>
               <View style={[styles.divider, { backgroundColor: palette.border }]} />
@@ -895,7 +984,7 @@ export default function LoginScreen() {
 
           <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-          {/* 6. Information Table (matches html/index.html lines 512-537) */}
+          {/* 7. Information Table (matches html/index.html lines 512-537) */}
           <View style={styles.section}>
             <Text style={[styles.sectionHeading, { color: palette.text }]}>
               {t('lp.infoTitle')}
@@ -949,7 +1038,7 @@ export default function LoginScreen() {
             </View>
           </View>
 
-          {/* 7. Legal Footer + Environment Host Indicator */}
+          {/* 8. Legal Footer + Environment Host Indicator */}
           <View
             style={[
               styles.footer,
@@ -1283,6 +1372,40 @@ const styles = StyleSheet.create({
   sectionActionLink: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  previewCarousel: {
+    position: 'relative',
+    marginHorizontal: -20,
+  },
+  previewCarouselContent: {
+    paddingHorizontal: 20,
+    paddingVertical: 4,
+    gap: 12,
+  },
+  previewShadow: {
+    borderRadius: 12,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  previewImage: {
+    width: 220,
+    height: 478,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  previewNavButton: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -16,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   updateArticle: {
     gap: 6,

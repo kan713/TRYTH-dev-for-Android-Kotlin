@@ -3,9 +3,13 @@ import * as Location from 'expo-location';
 import { LOCATION_GET_TIMEOUT_MS } from '@/constants/map';
 import type { Coordinates } from '@/types/map';
 
+// Limit how stale or imprecise a cached fix can be before we use the fresh fix.
+const LAST_KNOWN_MAX_AGE_MS = 30_000;
+const LAST_KNOWN_MAX_ACCURACY_M = 50;
+
 export interface QuizLocationResult {
   coords: Coordinates | null;
-  source: 'fresh' | 'fallback' | 'none';
+  source: 'fresh' | 'lastKnown' | 'fallback' | 'none';
   permissionDenied: boolean;
   canAskAgain: boolean;
 }
@@ -61,13 +65,13 @@ export function parseFallbackCoords(
 }
 
 /**
- * Acquires a fresh high-accuracy GPS fix at quiz start via `expo-location`,
- * reproducing Web quiz.js `acquireUserCoords` (lines 19, 83-99):
- * - Always requests a fresh `Location.getCurrentPositionAsync({ accuracy: High })`
- *   with a 10-second timeout first.
- * - Falls back to the route `lat`/`lng` passed from the Map screen's live `expo-location`
- *   watch ONLY if fresh acquisition fails or times out.
- * - Never fabricates coordinates; if no fix is available, returns `coords: null`.
+ * Starts a fresh high-accuracy fix (10-second timeout) in parallel with the
+ * last-known lookup. Uses the last-known fix first if it is at most 30 seconds
+ * old and accurate to within 50 meters. Otherwise waits for the fresh fix.
+ * If neither is available, uses the Map screen's route fix or returns null.
+ *
+ * Outside the staging mock path, returned coordinates are always a genuine
+ * device GPS fix. The server-side location gate remains authoritative.
  */
 export async function acquireQuizStartCoords(
   fallbackCoords: Coordinates | null,
@@ -112,13 +116,43 @@ export async function acquireQuizStartCoords(
       };
     }
 
-    const position = await withTimeout(
+    const freshFix = withTimeout(
       Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
       }),
       LOCATION_GET_TIMEOUT_MS
     );
 
+    // The fresh fix may reject while we check the cache or after we return.
+    void freshFix.catch(() => {});
+
+    try {
+      const lastKnown = await Location.getLastKnownPositionAsync();
+      if (lastKnown) {
+        const { latitude: lat, longitude: lng, accuracy } = lastKnown.coords;
+        const age = Date.now() - lastKnown.timestamp;
+        if (
+          Number.isFinite(lat) &&
+          Number.isFinite(lng) &&
+          typeof accuracy === 'number' &&
+          Number.isFinite(accuracy) &&
+          accuracy <= LAST_KNOWN_MAX_ACCURACY_M &&
+          age >= 0 &&
+          age <= LAST_KNOWN_MAX_AGE_MS
+        ) {
+          return {
+            coords: { lat, lng },
+            source: 'lastKnown',
+            permissionDenied: false,
+            canAskAgain,
+          };
+        }
+      }
+    } catch {
+      // Continue with the fresh fix if the last-known lookup fails.
+    }
+
+    const position = await freshFix;
     const { latitude, longitude } = position.coords;
     if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
       return {
