@@ -13,8 +13,8 @@ KOTLINC = HOME / 'workspace/tools/kotlinc'
 STDLIB = KOTLINC / 'lib/kotlin-stdlib.jar'
 ENV = dict(os.environ, JAVA_HOME=str(JAVA_HOME),
            PATH=f"{JAVA_HOME}/bin:{KOTLINC}/bin:{os.environ['PATH']}", LANG='C.UTF-8')
-VERSION_CODE = 33
-VERSION_NAME = '2.7.2-native'
+VERSION_CODE = 34
+VERSION_NAME = '2.7.3-native'
 
 def run(cmd):
     print('+', ' '.join(str(c) for c in cmd)[:220])
@@ -77,7 +77,7 @@ public final class BuildConfig {{
     aligned = work / 'app-aligned.apk'
     run([str(BT/'zipalign'), '-f', '4', str(unsigned), str(aligned)])
     dist = ROOT / 'dist'; dist.mkdir(exist_ok=True)
-    out_apk = dist / f'map-riddle-native-{variant}-v2.7.2.apk'
+    out_apk = dist / f'map-riddle-native-{variant}-v2.7.3.apk'
     run([str(BT/'apksigner'), 'sign', '--ks', str(BASE/'debug.keystore'),
          '--ks-pass', 'pass:android', '--key-pass', 'pass:android',
          '--out', str(out_apk), str(aligned)])
