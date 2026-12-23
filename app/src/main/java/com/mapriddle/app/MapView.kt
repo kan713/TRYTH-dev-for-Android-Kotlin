@@ -33,6 +33,8 @@ class MapView(context: Context, private val tiles: TileStore) : View(context) {
     var userLng: Double? = null
     var dark = false
     var onSpotTap: ((Spot) -> Unit)? = null
+    /** 足跡の軌跡点（緯度,経度）。霧晴れ範囲として円＋線で描く。 */
+    var track: List<Pair<Double, Double>> = emptyList()
 
     private val density = resources.displayMetrics.density
     private val executor = Executors.newFixedThreadPool(4)
@@ -166,6 +168,23 @@ class MapView(context: Context, private val tiles: TileStore) : View(context) {
                 canvas.drawBitmap(bmp, null,
                     RectF(left, top, left + tilePx + 1f, top + tilePx + 1f), tilePaint)
             }
+        }
+        // 足跡: 霧の簡易表現として軌跡周辺を半透明の晴れ範囲＋線で描く
+        if (track.isNotEmpty()) {
+            val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(70, 37, 99, 235)
+            }
+            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#2563EB"); style = Paint.Style.STROKE
+                strokeWidth = 4f * density; strokeCap = Paint.Cap.ROUND
+            }
+            val path = android.graphics.Path()
+            track.forEachIndexed { i, pt ->
+                val p = latLngToScreen(pt.first, pt.second)
+                canvas.drawCircle(p.first, p.second, 60f * density, clearPaint)
+                if (i == 0) path.moveTo(p.first, p.second) else path.lineTo(p.first, p.second)
+            }
+            canvas.drawPath(path, linePaint)
         }
         // マーカー（獲得済み=緑、未獲得=青）
         val r = 9f * density

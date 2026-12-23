@@ -12,6 +12,17 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.widget.Switch
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -67,6 +78,9 @@ class MainActivity : Activity() {
     private var userLocation: Location? = null
     private var mapView: MapView? = null
     private var pendingLocate: (() -> Unit)? = null
+    private var announcementsButton: Button? = null
+    private var trackListener: LocationListener? = null
+    private val activityPrefs by lazy { getSharedPreferences("activity", Context.MODE_PRIVATE) }
 
     private val density get() = resources.displayMetrics.density
     private fun dp(v: Int) = (v * density).toInt()
@@ -84,6 +98,9 @@ class MainActivity : Activity() {
         handleDeepLink(intent)
         if (sessionStore.load() == null) showLogin() else showTab("map")
         loadSpots()
+        startStepCounter()
+        if (activityPrefs.getBoolean("recording", false)) startTrackRecording()
+        checkUnreadAnnouncements(notify = true)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -680,6 +697,7 @@ class MainActivity : Activity() {
                         if (results.optJSONObject(i)?.optBoolean("is_correct") == true) correct++
                     }
                     out.addView(text("${quizzes.size}問中 $correct 問正解！", 20f, pal.text, true))
+                    playTone(if (correct > 0) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_NACK)
                     out.addView(spacer(10))
                     val cleared = data?.optBoolean("is_cleared") == true
                     out.addView(text(
@@ -816,9 +834,263 @@ class MainActivity : Activity() {
         c.addView(button("実績", primary = false) { showAchievements() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         c.addView(spacer(8))
+        val annBtn = button("お知らせ", primary = false) { showAnnouncements() }
+        announcementsButton = annBtn
+        c.addView(annBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        c.addView(spacer(8))
+        c.addView(button("足跡・歩数", primary = false) { showFootprints() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        c.addView(spacer(8))
         c.addView(button("ランキング", primary = false) { showRanking() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return c
+    }
+
+
+    // ---------- お知らせ / 足跡・歩数 (v2.7.4) ----------
+    // お知らせAPIはReact版 src/lib/notifications-api.ts と同一:
+    // GET /api/announcements/list.php, POST /api/announcements/read.php {announcement_id}
+    private fun checkUnreadAnnouncements(notify: Boolean) {
+        if (sessionStore.load() == null) return
+        executor.execute {
+            val r = api.request("GET", "/api/announcements/list.php")
+            val unread = runCatching { JSONObject(r.body).optInt("unread_count") }.getOrDefault(0)
+            handler.post {
+                announcementsButton?.text = if (unread > 0) "お知らせ（未読 $unread 件）" else "お知らせ"
+                if (notify && unread > 0 && activityPrefs.getBoolean("notify", false)) {
+                    postLocalNotification("お知らせ", "未読のお知らせが $unread 件あります")
+                }
+            }
+        }
+    }
+
+    private fun postLocalNotification(title: String, body: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(
+                "announcements", "お知らせ", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val intent = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val n = android.app.Notification.Builder(this, "announcements")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title).setContentText(body)
+            .setContentIntent(intent).setAutoCancel(true).build()
+        runCatching { nm.notify(2001, n) }
+    }
+
+    private fun showAnnouncements() {
+        val col = column()
+        subHeader(col, "お知らせ")
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(text("読み込み中…", 14f, pal.sub))
+        col.addView(box)
+        setContent(scrollOf(col))
+        executor.execute {
+            val r = api.request("GET", "/api/announcements/list.php")
+            handler.post {
+                box.removeAllViews()
+                val items = runCatching {
+                    JSONObject(r.body).optJSONArray("announcements")
+                }.getOrNull()
+                if (r.status != 200 || items == null) {
+                    box.addView(text(apiUnavailableText(r.status, r.body), 14f, pal.sub))
+                    return@post
+                }
+                if (items.length() == 0) box.addView(text("お知らせはありません", 14f, pal.sub))
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val c = card()
+                    val unread = !item.optBoolean("is_read")
+                    c.addView(text((if (unread) "● " else "") + item.optString("title"),
+                        16f, pal.text, unread))
+                    item.optString("created_at").takeIf { it.isNotBlank() }?.let {
+                        c.addView(text(it, 12f, pal.sub))
+                    }
+                    c.addView(spacer(6))
+                    c.addView(text(item.optString("body"), 14f))
+                    val link = item.optString("link_value")
+                    if (item.optString("link_type") == "url" && link.isNotBlank()) {
+                        c.addView(spacer(8))
+                        c.addView(button("リンクを開く", primary = false) {
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT))
+                    }
+                    c.setOnClickListener {
+                        if (unread) executor.execute {
+                            api.request("POST", "/api/announcements/read.php",
+                                JSONObject().put("announcement_id", item.optLong("id")).toString())
+                            handler.post { checkUnreadAnnouncements(notify = false) }
+                        }
+                        toast("既読にしました")
+                    }
+                    box.addView(c)
+                    box.addView(spacer(10))
+                }
+            }
+        }
+    }
+
+    private fun todayKey(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.JAPAN).format(java.util.Date())
+
+    private fun startStepCounter() {
+        if (Build.VERSION.SDK_INT >= 29 &&
+            checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) !=
+            PackageManager.PERMISSION_GRANTED) return
+        val sm = getSystemService(SensorManager::class.java) ?: return
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) ?: return
+        sm.registerListener(object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val total = event.values.firstOrNull()?.toLong() ?: return
+                val today = todayKey()
+                val e = activityPrefs.edit()
+                if (activityPrefs.getString("steps_date", "") != today) {
+                    e.putString("steps_date", today).putLong("steps_baseline", total)
+                }
+                val baseline = activityPrefs.getLong("steps_baseline", total)
+                e.putLong("steps_today", maxOf(0L, total - baseline)).apply()
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+    }
+
+    private fun trackPoints(): MutableList<Pair<Double, Double>> {
+        val arr = runCatching {
+            JSONArray(activityPrefs.getString("track", "[]"))
+        }.getOrDefault(JSONArray())
+        val list = mutableListOf<Pair<Double, Double>>()
+        for (i in 0 until arr.length()) {
+            arr.optJSONArray(i)?.let { list.add(it.optDouble(0) to it.optDouble(1)) }
+        }
+        return list
+    }
+
+    private fun startTrackRecording() {
+        val granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted || trackListener != null) return
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                userLocation = location
+                val points = trackPoints()
+                val last = points.lastOrNull()
+                val d = if (last == null) 0.0 else
+                    distanceM(last.first, last.second, location.latitude, location.longitude)
+                if (last == null || d >= 10.0) {
+                    points.add(location.latitude to location.longitude)
+                    val trimmed = points.takeLast(5000)
+                    val arr = JSONArray()
+                    trimmed.forEach { arr.put(JSONArray().put(it.first).put(it.second)) }
+                    val today = todayKey()
+                    val e = activityPrefs.edit().putString("track", arr.toString())
+                    if (activityPrefs.getString("dist_date", "") != today) {
+                        e.putString("dist_date", today).putFloat("dist_today", 0f)
+                    }
+                    e.putFloat("dist_today",
+                        activityPrefs.getFloat("dist_today", 0f) + d.toFloat()).apply()
+                    mapView?.track = trimmed
+                    mapView?.invalidate()
+                }
+            }
+            @Deprecated("deprecated") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+            override fun onProviderEnabled(p: String) {}
+            override fun onProviderDisabled(p: String) {}
+        }
+        trackListener = listener
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+            .forEach { p ->
+                runCatching { lm.requestLocationUpdates(p, 5_000L, 10f, listener, Looper.getMainLooper()) }
+            }
+    }
+
+    private fun stopTrackRecording() {
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        trackListener?.let { runCatching { lm.removeUpdates(it) } }
+        trackListener = null
+    }
+
+    private fun showFootprints() {
+        val col = column()
+        subHeader(col, "足跡・歩数")
+        val steps = activityPrefs.getLong("steps_today", 0)
+        val dist = activityPrefs.getFloat("dist_today", 0f).toDouble()
+        val c = card()
+        c.addView(text("今日の歩数: $steps 歩", 18f, pal.text, true))
+        c.addView(spacer(6))
+        c.addView(text("今日の移動距離: ${formatDistance(dist)}", 16f))
+        c.addView(spacer(6))
+        c.addView(text("記録はアプリ使用中のみ・端末内保存です。常時位置許可は求めません。", 12f, pal.sub))
+        col.addView(c)
+        col.addView(spacer(12))
+        val recSwitch = Switch(this).apply {
+            text = "足跡を記録する"
+            textSize = 16f
+            isChecked = activityPrefs.getBoolean("recording", false)
+            setOnCheckedChangeListener { _, checked ->
+                activityPrefs.edit().putBoolean("recording", checked).apply()
+                if (checked) {
+                    if (Build.VERSION.SDK_INT >= 29) requestPermissions(
+                        arrayOf(Manifest.permission.ACTIVITY_RECOGNITION), REQUEST_ACTIVITY)
+                    requestLocation { startTrackRecording(); startStepCounter() }
+                } else stopTrackRecording()
+            }
+        }
+        col.addView(recSwitch)
+        col.addView(spacer(8))
+        val notifySwitch = Switch(this).apply {
+            text = "お知らせ通知（起動時チェック）"
+            textSize = 16f
+            isChecked = activityPrefs.getBoolean("notify", false)
+            setOnCheckedChangeListener { _, checked ->
+                activityPrefs.edit().putBoolean("notify", checked).apply()
+                if (checked && Build.VERSION.SDK_INT >= 33) requestPermissions(
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFY)
+                if (checked) checkUnreadAnnouncements(notify = true)
+            }
+        }
+        col.addView(notifySwitch)
+        col.addView(spacer(12))
+        val points = trackPoints()
+        if (points.isEmpty()) {
+            col.addView(text("足跡はまだありません。記録をONにして歩くと、ここに軌跡と晴れ範囲が表示されます。", 14f, pal.sub))
+        } else {
+            val mv = MapView(this, tileStore).apply {
+                dark = pal.dark
+                spots = this@MainActivity.spots
+                track = points
+                userLocation?.let { userLat = it.latitude; userLng = it.longitude }
+                centerOn(points.last().first, points.last().second, 15.0)
+            }
+            mapView = mv
+            col.addView(mv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380)))
+            col.addView(spacer(12))
+            col.addView(button("足跡を消去", primary = false) {
+                confirmDialog("保存した足跡と今日の距離を消去しますか？", "消去") {
+                    activityPrefs.edit().remove("track").putFloat("dist_today", 0f).apply()
+                    showFootprints()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setContent(scrollOf(col))
+    }
+
+    private fun playTone(tone: Int) {
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
+            tg.startTone(tone, 200)
+            handler.postDelayed({ tg.release() }, 400)
+        }
     }
 
     // ----- 実績 / ランキング (v2.7.1) -----
@@ -1939,5 +2211,5 @@ class MainActivity : Activity() {
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    private companion object { const val REQUEST_LOCATION = 1001 }
+    private companion object { const val REQUEST_LOCATION = 1001; const val REQUEST_ACTIVITY = 1002; const val REQUEST_NOTIFY = 1003 }
 }

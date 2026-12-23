@@ -108,7 +108,7 @@ class ApiClient(private val sessionStore: SessionStore) {
                 readTimeout = 20_000
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "MapRiddleAndroid/2.7.3 (+https://map-riddle.zyuuuukak1n.dev/)")
+                setRequestProperty("User-Agent", "MapRiddleAndroid/2.7.4 (+https://map-riddle.zyuuuukak1n.dev/)")
                 setRequestProperty("X-MapRiddle-Client", "android-native")
                 setRequestProperty("Cache-Control", "no-store")
                 sessionStore.load()?.sessionToken?.takeIf { it.isNotBlank() }?.let {
@@ -231,7 +231,7 @@ class RemoteImages(context: Context) {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000; readTimeout = 20_000
                 setRequestProperty("User-Agent",
-                    "MapRiddleAndroid/2.7.3 (+https://map-riddle.zyuuuukak1n.dev/)")
+                    "MapRiddleAndroid/2.7.4 (+https://map-riddle.zyuuuukak1n.dev/)")
             }
             if (conn.responseCode != 200) { conn.disconnect(); return null }
             val bytes = conn.inputStream.use { it.readBytes() }
