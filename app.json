@@ -2,7 +2,7 @@
   "expo": {
     "name": "観コレ",
     "slug": "kankore",
-    "version": "2.7.3",
+    "version": "2.7.4",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "mapriddle",
@@ -13,7 +13,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
-      "buildNumber": "34"
+      "buildNumber": "35"
     },
     "android": {
       "package": "com.mapriddle.android",
@@ -26,7 +26,7 @@
       "permissions": [
         "android.permission.ACTIVITY_RECOGNITION"
       ],
-      "versionCode": 34
+      "versionCode": 35
     },
     "web": {
       "output": "server",
